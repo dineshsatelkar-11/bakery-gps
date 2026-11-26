@@ -670,6 +670,8 @@ function showTab(tab) {
     let routeMode   = 'distance'; // 'distance' | 'history' | 'manual'
     let routeFilter = 'all'; // 'all' | 'done' | 'pending'
     let crateTrackingEnabled = false;
+    let cratesTakenToday = false; // true once crates_taken logged for today (when feature on)
+    let _pendingStartRoute = false; // start route after mandatory crate fill
 
     // ── LOAD ──
     async function init() {
@@ -747,10 +749,12 @@ function showTab(tab) {
       // Check if crate tracking is enabled
       api({action:'getSetting', key:'crate_tracking'}).then(function(row){
         crateTrackingEnabled = !!(row && row.value === '1');
+        cratesTakenToday = false;
         if(!crateTrackingEnabled) return;
-        // Check if driver already returned crates today — hide button if so
+        // Check today's crate log: taken (gate Start Route) + returned (hide return button)
         api({action:'getCrateLogs', date:todayStr()}).then(function(logs){
           var myLog = Array.isArray(logs) ? logs.find(function(l){ return l.driver===driver; }) : null;
+          cratesTakenToday = !!(myLog && myLog.crates_taken !== null && myLog.crates_taken !== undefined);
           var alreadyReturned = !!(myLog && myLog.crates_returned !== null && myLog.crates_returned !== undefined);
           var showReturn = routeStarted && !alreadyReturned;
           var btn = document.getElementById('returnCratesBtn');
@@ -937,11 +941,30 @@ function showTab(tab) {
     }
 
     async function startRoute() {
+      // When crate tracking is ON, crates taken must be filled before route can start
+      if (crateTrackingEnabled && !cratesTakenToday) {
+        _pendingStartRoute = true;
+        document.getElementById('crateTakenInput').value = '';
+        document.getElementById('crateTakenModal').style.display = 'flex';
+        return;
+      }
+      await _doStartRoute();
+    }
+
+    async function _doStartRoute() {
       // Confirmation before starting
       var msg = lang==='mr'
         ? 'आजचा रूट सुरू करायचा का? एकदा सुरू केल्यावर परत बदलता येणार नाही.'
         : 'Start your route for today? This cannot be undone.';
-      if (!confirm(msg)) return;
+      if (!confirm(msg)) {
+        // Re-enable start button if user cancels after crates were already saved
+        var sb = document.getElementById('startBtn');
+        if (sb && !routeStarted) {
+          sb.disabled = false;
+          sb.textContent = (typeof t === 'function' ? t('startRoute') : null) || (lang==='mr' ? '🚀 मार्ग सुरू करा' : '🚀 Start Route');
+        }
+        return;
+      }
 
       const btn = document.getElementById('startBtn');
       btn.disabled = true;
@@ -972,12 +995,6 @@ function showTab(tab) {
       if (routeStartLat) { saveBody.lat = routeStartLat; saveBody.lng = routeStartLng; }
       await apiPost(saveBody);
       buildRouteUI();
-
-      // If crate tracking is enabled, show mandatory crate count popup
-      if (crateTrackingEnabled) {
-        document.getElementById('crateTakenInput').value = '';
-        document.getElementById('crateTakenModal').style.display = 'flex';
-      }
     }
 
     // ── CRATE TRACKING ──
@@ -989,9 +1006,19 @@ function showTab(tab) {
       }
       var btn = document.getElementById('t-crateConfirm');
       if(btn){ btn.disabled=true; btn.textContent='Saving…'; }
-      document.getElementById('crateTakenModal').style.display = 'none';
       var time = new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
-      await apiPost({action:'logCratesTaken', driver, date:todayStr(), crates:val, time});
+      try {
+        await apiPost({action:'logCratesTaken', driver, date:todayStr(), crates:val, time});
+        cratesTakenToday = true;
+        document.getElementById('crateTakenModal').style.display = 'none';
+        // If driver was trying to start route, continue only after crates are saved
+        if (_pendingStartRoute) {
+          _pendingStartRoute = false;
+          await _doStartRoute();
+        }
+      } catch(e) {
+        alert(lang==='mr' ? 'सेव्ह अयशस्वी. पुन्हा प्रयत्न करा.' : 'Save failed. Please try again.');
+      }
       if(btn){ btn.disabled=false; btn.textContent='✅ Confirm'; }
     }
 
