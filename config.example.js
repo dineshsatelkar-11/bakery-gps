@@ -5,6 +5,17 @@ const CONFIG = {
 
   HQ: { lat: 18.60718624307306, lng: 73.92742696886077, name: "IBCAB · Lohegaon" },
 
+  // Legal entity (shown on customer-facing website / app)
+  BAKERY_LEGAL_NAME: "IT'S BAKED CRAFT & ARTISANAL BAKERY",
+  BAKERY_ADDRESS_LINES: [
+    "Ware House No.2, Sr.No.315/1A/7",
+    "Nirgudi Road, Lohgaon",
+    "Pune - 411047, Maharashtra, India"
+  ],
+  BAKERY_ADDRESS: "Ware House No.2, Sr.No.315/1A/7, Nirgudi Road, Lohgaon, Pune - 411047, Maharashtra, India",
+  BAKERY_PHONE_DISPLAY: "70666 76997",
+  BAKERY_PHONE: "7066676997",
+
   DRIVERS: ['Bharat', 'Anand', 'Vikas', 'Yuvraj', 'Rama'],
 
   LOGISTICS_NAME:          "Satelkar's Logistics",
@@ -14,7 +25,7 @@ const CONFIG = {
   LOGISTICS_OWNER2_MOBILE: '9886527036',
 
   WHATSAPP_GROUP: 'https://chat.whatsapp.com/YOUR_GROUP',
-  BAKERY_WHATSAPP: '91XXXXXXXXXX',
+  BAKERY_WHATSAPP: '917066676997',
 
   LANG: {
     en: {
@@ -39,5 +50,12 @@ const CONFIG = {
 
   // Zoho Books — deposit-to account for customer payments (Mark Paid)
   // Chart of Accounts → open the bank/cash account → copy ID from URL
-  ZOHO_PAYMENT_ACCOUNT_ID: 'YOUR_ZOHO_BANK_ACCOUNT_ID'
+  ZOHO_PAYMENT_ACCOUNT_ID: 'YOUR_ZOHO_BANK_ACCOUNT_ID',
+
+  // PayU (Hosted Checkout) — keys/salt live only in Supabase Edge secrets
+  // PAYU_MODE / PAYU_OPEN control the Pay button visibility on order.html
+  // Pilot (live money, demo only): secrets PAYU_MODE=live + PAYU_DEMO_ONLY=1;
+  //   keep UI as test/omit so only xyz111 sees the button
+  PAYU_MODE: 'test',   // 'test' | 'live' — live shows PayU to all shops in UI
+  PAYU_OPEN: false     // true = show PayU button even in test mode (all shops)
 };

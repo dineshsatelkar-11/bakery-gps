@@ -671,6 +671,7 @@ function showTab(tab) {
     let routeFilter = 'all'; // 'all' | 'done' | 'pending'
     let crateTrackingEnabled = false;
     let cratesTakenToday = false; // true once crates_taken logged for today (when feature on)
+    let cratesTakenCount = null;  // crates taken today — shown in All Done message
     let _pendingStartRoute = false; // start route after mandatory crate fill
 
     // ── LOAD ──
@@ -750,11 +751,13 @@ function showTab(tab) {
       api({action:'getSetting', key:'crate_tracking'}).then(function(row){
         crateTrackingEnabled = !!(row && row.value === '1');
         cratesTakenToday = false;
+        cratesTakenCount = null;
         if(!crateTrackingEnabled) return;
         // Check today's crate log: taken (gate Start Route) + returned (hide return button)
         api({action:'getCrateLogs', date:todayStr()}).then(function(logs){
           var myLog = Array.isArray(logs) ? logs.find(function(l){ return l.driver===driver; }) : null;
           cratesTakenToday = !!(myLog && myLog.crates_taken !== null && myLog.crates_taken !== undefined);
+          cratesTakenCount = cratesTakenToday ? Number(myLog.crates_taken) : null;
           var alreadyReturned = !!(myLog && myLog.crates_returned !== null && myLog.crates_returned !== undefined);
           var showReturn = routeStarted && !alreadyReturned;
           var btn = document.getElementById('returnCratesBtn');
@@ -1010,6 +1013,7 @@ function showTab(tab) {
       try {
         await apiPost({action:'logCratesTaken', driver, date:todayStr(), crates:val, time});
         cratesTakenToday = true;
+        cratesTakenCount = val;
         document.getElementById('crateTakenModal').style.display = 'none';
         // If driver was trying to start route, continue only after crates are saved
         if (_pendingStartRoute) {
@@ -1631,6 +1635,10 @@ function showTab(tab) {
         +'\n⏱ Duration: '+dur
         +'\n📍 Distance: '+(lastRouteKm||'—')+' km'
         +'\n🕐 Finished: '+now;
+      // Include crates taken when crate tracking is on and count is known
+      if (crateTrackingEnabled && cratesTakenCount !== null && cratesTakenCount !== undefined && !isNaN(cratesTakenCount)) {
+        msg += '\n📦 Crates taken: '+cratesTakenCount;
+      }
       _doShare(msg);
     }
 

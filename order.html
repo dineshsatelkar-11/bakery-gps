@@ -666,9 +666,9 @@
                   <div id="payUpiStepsBody" style="color:#1e293b;font-size:14px;line-height:1.55"></div>
                 </div>
             </div>
-            <!-- PayU Hosted Checkout — demo customer (xyz111) only -->
+            <!-- PayU Hosted Checkout — server gate + CONFIG.PAYU_OPEN / PAYU_MODE -->
             <div id="payuBox" style="display:none;background:#fff;border:1.5px solid #c7d2fe;border-radius:14px;padding:14px;margin-bottom:12px;text-align:center">
-                <div style="font-size:12px;font-weight:800;color:#3730a3;margin-bottom:6px">Pay with PayU <span style="background:#e0e7ff;color:#3730a3;border-radius:6px;padding:2px 8px;font-size:10px">TEST</span></div>
+                <div style="font-size:12px;font-weight:800;color:#3730a3;margin-bottom:6px">Pay with PayU <span id="payuModeBadge" style="background:#e0e7ff;color:#3730a3;border-radius:6px;padding:2px 8px;font-size:10px">SECURE</span></div>
                 <div style="font-size:11px;color:#64748b;line-height:1.45;margin-bottom:10px">Secure checkout (UPI / Cards / NetBanking). Demo account only.</div>
                 <div id="payuAmtLbl" style="font-size:18px;font-weight:800;font-family:monospace;color:#c8382a;margin-bottom:10px">₹0</div>
                 <button type="button" id="payuPayBtn" onclick="startPayUPayment()" style="width:100%;padding:14px;border:none;border-radius:12px;background:#4f46e5;color:#fff;font-weight:800;font-size:15px;cursor:pointer">🔒 Pay securely with PayU</button>
@@ -4837,22 +4837,43 @@ function _payUnpaidTotal(){
       try { renderPayUBox(); } catch(e){}
     }
 
-    // ── PayU Hosted Checkout (demo customer xyz111 only) ─────────────────
-    function _isPayUDemoCustomer(){
+    // ── PayU Hosted Checkout ─────────────────────────────────────────────
+    // Client gate: demo xyz111, or CONFIG.PAYU_OPEN / PAYU_MODE=live (server still enforces).
+    function _canUsePayU(){
       if (!session) return false;
+      try {
+        if (typeof CONFIG !== 'undefined') {
+          if (CONFIG.PAYU_OPEN === true || CONFIG.PAYU_OPEN === 1 || CONFIG.PAYU_OPEN === '1') return true;
+          if (String(CONFIG.PAYU_MODE || '').toLowerCase() === 'live') return true;
+        }
+      } catch (eC) {}
       var u = String(session.login_username || session.username || '').trim().toLowerCase();
       return u === 'xyz111';
     }
+    function _isPayUDemoCustomer(){ return _canUsePayU(); }
     function renderPayUBox(){
       var box = document.getElementById('payuBox');
       if (!box) return;
-      if (!_isPayUDemoCustomer()) {
+      if (!_canUsePayU()) {
         box.style.display = 'none';
         return;
       }
       var total = typeof _payUnpaidTotal === 'function' ? _payUnpaidTotal() : 0;
       var amtEl = document.getElementById('payuAmtLbl');
       var btn = document.getElementById('payuPayBtn');
+      var badge = document.getElementById('payuModeBadge');
+      if (badge) {
+        var live = false;
+        try {
+          live = (typeof CONFIG !== 'undefined') && (
+            String(CONFIG.PAYU_MODE || '').toLowerCase() === 'live' ||
+            CONFIG.PAYU_OPEN === true || CONFIG.PAYU_OPEN === 1
+          );
+        } catch (eB) {}
+        badge.textContent = live ? 'LIVE' : 'TEST';
+        badge.style.background = live ? '#dcfce7' : '#e0e7ff';
+        badge.style.color = live ? '#166534' : '#3730a3';
+      }
       if (amtEl) amtEl.textContent = '₹' + (total || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
       box.style.display = 'block';
       if (btn) {
@@ -4871,8 +4892,8 @@ function _payUnpaidTotal(){
       el.textContent = text || '';
     }
     function startPayUPayment(){
-      if (!_isPayUDemoCustomer()) {
-        _payuShowMsg('PayU test is only for demo customer.', false);
+      if (!_canUsePayU()) {
+        _payuShowMsg('PayU is not enabled for this account yet.', false);
         return;
       }
       var total = typeof _payUnpaidTotal === 'function' ? _payUnpaidTotal() : 0;
@@ -4949,7 +4970,7 @@ function _payUnpaidTotal(){
       });
     }
     // Handle return from PayU (surl / furl)
-    // PayU may append status, txnid, amount, mihpayid, etc. as query params (or POST).
+    // Verify + mark paid via payu-webhook when hash is present (browser backup to server webhook).
     (function handlePayUReturn(){
       try {
         var q = new URLSearchParams(window.location.search || '');
@@ -4959,20 +4980,23 @@ function _payUnpaidTotal(){
         var amount = q.get('amount') || '';
         var mihpayid = q.get('mihpayid') || q.get('payuMoneyId') || '';
         var errorMsg = q.get('error_Message') || q.get('error') || q.get('field9') || '';
+        var hash = q.get('hash') || '';
 
-        // Also recover last attempt we stored before redirect
         var last = null;
         try { last = JSON.parse(sessionStorage.getItem('payuLastAttempt') || 'null'); } catch(e) {}
 
         if (!payu && !status && !txnid) {
-          // Show previous attempt message if still on Pay tab after reload
           if (last && last.at && (Date.now() - last.at) < 15 * 60 * 1000) {
             setTimeout(function(){
               try { if (typeof showTab === 'function') showTab('payments'); } catch(e){}
               if (last.ok) {
-                _payuShowMsg('✅ Last PayU attempt: SUCCESS (txn ' + (last.txnid || '') + '). Amount ₹' + (last.amount || '') + ' — invoice still shows due until admin/webhook marks paid. (Test mode)', true);
+                var m = '✅ Last PayU: SUCCESS · txn ' + (last.txnid || '');
+                if (last.amount) m += ' · ₹' + last.amount;
+                if (last.dbPaid) m += ' · invoices updated';
+                else if (last.zoho_payment_id) m += ' · Zoho ' + last.zoho_payment_id;
+                _payuShowMsg(m, true);
               } else {
-                _payuShowMsg('❌ Last PayU attempt failed. ' + (last.msg || 'Try again with test card.'), false);
+                _payuShowMsg('❌ Last PayU attempt failed. ' + (last.msg || 'Try again.'), false);
               }
             }, 500);
           }
@@ -4980,9 +5004,7 @@ function _payUnpaidTotal(){
         }
 
         var isSuccess = (payu === 'success') || (status === 'success') || (status === 'captured');
-        var isFailure = (payu === 'failure') || (status === 'failure') || (status === 'failed') || (status === 'pending' && !isSuccess);
 
-        // Persist for refresh
         try {
           sessionStorage.setItem('payuLastAttempt', JSON.stringify({
             ok: !!isSuccess,
@@ -4994,31 +5016,74 @@ function _payUnpaidTotal(){
           }));
         } catch (eS) {}
 
-        // Clean URL without reloading
         if (window.history && window.history.replaceState) {
           var clean = window.location.pathname + (window.location.hash || '');
           window.history.replaceState({}, '', clean);
         }
 
-        setTimeout(function(){
-          try { if (typeof showTab === 'function') showTab('payments'); } catch(e){}
-          if (isSuccess) {
-            var okMsg = '✅ PayU payment SUCCESS';
-            if (amount) okMsg += ' · ₹' + amount;
-            if (txnid) okMsg += ' · txn ' + txnid;
-            if (mihpayid) okMsg += ' · id ' + mihpayid;
-            okMsg += '. Invoice still shows due until marked paid (webhook not live yet). This is normal in test.';
-            _payuShowMsg(okMsg, true);
-          } else {
-            var failMsg = '❌ PayU payment NOT completed.';
-            if (status) failMsg += ' Status: ' + status + '.';
-            if (errorMsg) failMsg += ' ' + errorMsg;
-            failMsg += ' Try again with test card 5123456789012346.';
-            _payuShowMsg(failMsg, false);
-          }
-          try { if (typeof loadPaymentsTab === 'function') loadPaymentsTab(); } catch(e2){}
-          try { if (typeof renderPayUBox === 'function') renderPayUBox(); } catch(e3){}
-        }, 400);
+        function finishUi(extra){
+          extra = extra || {};
+          setTimeout(function(){
+            try { if (typeof showTab === 'function') showTab('payments'); } catch(e){}
+            if (isSuccess) {
+              var okMsg = '✅ PayU payment SUCCESS';
+              if (amount) okMsg += ' · ₹' + amount;
+              if (txnid) okMsg += ' · txn ' + txnid;
+              if (mihpayid) okMsg += ' · id ' + mihpayid;
+              if (extra.dbPaid) okMsg += ' · invoices marked paid in app';
+              if (extra.zoho_payment_id) okMsg += ' · Zoho payment ' + extra.zoho_payment_id;
+              else if (extra.zoho_error) okMsg += ' · Zoho: ' + extra.zoho_error;
+              else if (extra.webhookSkipped) okMsg += ' · waiting for server webhook to save';
+              _payuShowMsg(okMsg, true);
+              try {
+                sessionStorage.setItem('payuLastAttempt', JSON.stringify({
+                  ok: true,
+                  txnid: txnid,
+                  amount: amount,
+                  mihpayid: mihpayid,
+                  dbPaid: !!extra.dbPaid,
+                  zoho_payment_id: extra.zoho_payment_id || '',
+                  at: Date.now()
+                }));
+              } catch (e2) {}
+            } else {
+              var failMsg = '❌ PayU payment NOT completed.';
+              if (status) failMsg += ' Status: ' + status + '.';
+              if (errorMsg) failMsg += ' ' + errorMsg;
+              _payuShowMsg(failMsg, false);
+            }
+            try { if (typeof loadPaymentsTab === 'function') loadPaymentsTab(); } catch(e3){}
+            try { if (typeof renderPayUBox === 'function') renderPayUBox(); } catch(e4){}
+          }, 400);
+        }
+
+        // Browser backup: if PayU returned full fields + hash, confirm on server
+        if (isSuccess && hash && status && (typeof CONFIG !== 'undefined') && CONFIG.SUPABASE_URL) {
+          var body = {};
+          q.forEach(function(v, k){ body[k] = v; });
+          fetch(CONFIG.SUPABASE_URL + '/functions/v1/payu-webhook', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + (CONFIG.SUPABASE_ANON_KEY || ''),
+              'apikey': CONFIG.SUPABASE_ANON_KEY || ''
+            },
+            body: JSON.stringify(body)
+          }).then(function(r){ return r.json().then(function(j){ return { ok: r.ok, j: j }; }); })
+          .then(function(res){
+            var j = res.j || {};
+            finishUi({
+              dbPaid: !!(j.paid || j.updated),
+              zoho_payment_id: j.zoho_payment_id || '',
+              zoho_error: j.zoho_error || '',
+              webhookSkipped: !res.ok
+            });
+          }).catch(function(){
+            finishUi({ webhookSkipped: true });
+          });
+        } else {
+          finishUi({ webhookSkipped: isSuccess });
+        }
       } catch (e) {}
     })();
 

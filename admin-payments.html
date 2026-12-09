@@ -5424,14 +5424,14 @@ function payDeskLoadBlockSettings() {
     function loadBlockedShopsTab() {
       var listEl = document.getElementById('pay-blocked-list');
       if (listEl) listEl.innerHTML = '<div style="text-align:center;padding:16px;color:#8a7a6a;font-size:12px">Loading…</div>';
+      // Always fetch unpaid/partial invoices (do NOT reuse _payDeskRows — that may be Paid/Draft only).
+      // Match both shop_id and customer_id so Zoho contact IDs still resolve dues correctly.
       return Promise.all([
         api({action:'getSetting', key:'order_blocked_shops'}).catch(function(){return null;}),
         api({action:'getSetting', key:'block_orders_when_unpaid'}).catch(function(){return null;}),
         api({action:'getShops'}).catch(function(){return [];}),
-        // dues map from loaded payments desk if available; else fetch recent unpaid-ish orders
-        (window._payDeskRows && window._payDeskRows.length)
-          ? Promise.resolve(window._payDeskRows)
-          : api({action:'getCustomerOrders', limit: 400}).catch(function(){return [];})
+        api({action:'getCustomerOrders', payment_status_in: ['unpaid', 'partial'], limit: 5000}).catch(function(){return [];}),
+        api({action:'getCustomerOrders', payment_status_in: ['unpaid', 'partial'], limit: 2000, offset: 5000}).catch(function(){return [];})
       ]).then(function(res){
         function val(row){
           if(!row) return '';
@@ -5453,27 +5453,42 @@ function payDeskLoadBlockSettings() {
         }
 
         var shops = Array.isArray(res[2]) ? res[2] : [];
-        var orders = Array.isArray(res[3]) ? res[3] : [];
+        var orders = (Array.isArray(res[3]) ? res[3] : []).concat(Array.isArray(res[4]) ? res[4] : []);
         var nameById = {};
         var mobileById = {};
+        var aliasOf = {}; // id → related shop_id + customer_id
         shops.forEach(function(s){
           var a = String(s.shop_id||'').trim();
           var b = String(s.customer_id||'').trim();
           var nm = s.name || s.shop_name || a || b;
           if (a) { nameById[a] = nm; if (s.mobile) mobileById[a] = s.mobile; }
           if (b) { nameById[b] = nm; if (s.mobile) mobileById[b] = s.mobile; }
+          if (a || b) {
+            var pair = [a, b].filter(Boolean);
+            pair.forEach(function(id){
+              if (!aliasOf[id]) aliasOf[id] = {};
+              pair.forEach(function(p){ aliasOf[id][p] = 1; });
+            });
+          }
         });
         orders.forEach(function(o){
           var id = String(o.shop_id||'').trim();
           if (id && !nameById[id] && o.shop_name) nameById[id] = o.shop_name;
+          var cid = String(o.customer_id||'').trim();
+          if (cid && !nameById[cid] && o.shop_name) nameById[cid] = o.shop_name;
         });
-        // dues per blocked id
+        // dues per blocked id — match shop_id OR customer_id (and known aliases)
         function unpaidDue(id){
+          var matchIds = {};
+          matchIds[String(id)] = 1;
+          if (aliasOf[id]) Object.keys(aliasOf[id]).forEach(function(k){ matchIds[k] = 1; });
           var due = 0, n = 0;
           orders.forEach(function(o){
-            if (String(o.shop_id||'') !== String(id)) return;
-            var st = String(o.payment_status||'').toLowerCase();
-            if (st === 'paid' || st === 'void') return;
+            var sid = String(o.shop_id||'').trim();
+            var cid = String(o.customer_id||'').trim();
+            if (!matchIds[sid] && !matchIds[cid]) return;
+            var st = String(o.payment_status||'').toLowerCase().replace(/\s+/g,'_');
+            if (st === 'paid' || st === 'void' || st === 'cancelled' || st === 'canceled') return;
             var zs = String(o.zoho_invoice_status||'').toLowerCase().replace(/\s+/g,'_');
             if (zs === 'draft' || zs === 'pending_approval') return;
             var dt = String(o.zoho_doc_type||'').toLowerCase();
@@ -5484,7 +5499,6 @@ function payDeskLoadBlockSettings() {
           return { due: due, n: n };
         }
 
-        // Collapse aliases: prefer showing unique shops by resolved name
         window._blockedShopRows = list.map(function(id){
           var dues = unpaidDue(id);
           return {
@@ -5495,6 +5509,8 @@ function payDeskLoadBlockSettings() {
             unpaid_n: dues.n
           };
         }).sort(function(a,b){
+          // Shops with real dues first, then by name
+          if ((b.due > 0.01) !== (a.due > 0.01)) return (b.due > 0.01) ? 1 : -1;
           return String(a.name).localeCompare(String(b.name), undefined, {sensitivity:'base'});
         });
         renderBlockedShopsList();

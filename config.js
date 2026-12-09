@@ -24,6 +24,7 @@ const CONFIG = {
   // Customer contact (displayed with legal name + used for WhatsApp)
   BAKERY_PHONE_DISPLAY: "70666 76997",
   BAKERY_PHONE: "7066676997",
+  BAKERY_EMAIL: "itsbakedpune5@gmail.com",
 
   DRIVERS: ['Bharat', 'Anand', 'Vikas', 'Yuvraj', 'Rama'],
 

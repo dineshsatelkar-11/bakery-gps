@@ -1,20 +1,24 @@
--- Indexes to reduce Disk IO on hot customer_orders / orders polls
+-- Indexes to reduce Disk IO on hot customer_orders / orders / payment_requests polls
 -- Run once in Supabase SQL Editor (safe: IF NOT EXISTS)
 
--- Pending order polls (admin every 20s when Open Orders is ON)
+-- Pending order polls (admin ~45s when Open Orders is ON)
 CREATE INDEX IF NOT EXISTS idx_customer_orders_status_created
   ON customer_orders (status, created_at DESC);
 
--- Payment-request polls (admin when Payment poll enabled)
+-- Legacy payment-claim scans on customer_orders (kept for other admin paths)
 CREATE INDEX IF NOT EXISTS idx_customer_orders_claimed_payment
   ON customer_orders (customer_claimed_paid, payment_status)
   WHERE customer_claimed_paid IS TRUE;
+
+-- Payment-request polls (admin when Payment poll enabled) — preferred path
+CREATE INDEX IF NOT EXISTS idx_payment_requests_status_requested
+  ON payment_requests (status, requested_at DESC);
 
 -- Customer app: orders by shop + delivery date
 CREATE INDEX IF NOT EXISTS idx_customer_orders_shop_delivery
   ON customer_orders (shop_id, delivery_date);
 
--- Delivery date lookups (notify list, packaging, etc.)
+-- Delivery date lookups (notify list, packaging, analysis, etc.)
 CREATE INDEX IF NOT EXISTS idx_customer_orders_delivery_date
   ON customer_orders (delivery_date);
 
@@ -31,4 +35,6 @@ CREATE INDEX IF NOT EXISTS idx_push_subscriptions_shop
   ON push_subscriptions (shop_id);
 
 -- Optional: check index usage after a day
--- SELECT * FROM pg_stat_user_indexes WHERE relname IN ('customer_orders','orders') ORDER BY idx_scan;
+-- SELECT * FROM pg_stat_user_indexes
+-- WHERE relname IN ('customer_orders','orders','payment_requests')
+-- ORDER BY idx_scan;

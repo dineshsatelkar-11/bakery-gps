@@ -2113,9 +2113,11 @@ function normalizeProducts(list) {
       }
 
       // List payment request log (pending / approved / rejected)
+      // Optional b.select for light polls (e.g. id,shop_name,status,requested_at)
       case 'getPaymentRequests': {
-        var prUrl = BASE + '/payment_requests?select=*&order=requested_at.desc&limit=' +
-          encodeURIComponent(String(b.limit || 100));
+        var prSel = (b.select && String(b.select).trim()) ? String(b.select).trim() : '*';
+        var prUrl = BASE + '/payment_requests?select=' + encodeURIComponent(prSel) +
+          '&order=requested_at.desc&limit=' + encodeURIComponent(String(b.limit || 100));
         if (b.status) prUrl += '&status=eq.' + encodeURIComponent(String(b.status));
         if (b.shop_id) prUrl += '&shop_id=eq.' + encodeURIComponent(String(b.shop_id));
         return fetch(prUrl, { headers: hdrs() })

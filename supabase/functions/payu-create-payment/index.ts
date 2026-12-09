@@ -1,15 +1,18 @@
 /**
  * PayU Hosted Checkout — create payment (hash + form params)
  *
- * TEST ONLY for demo customer (xyz111). Salt never leaves this function.
+ * Salt never leaves this function.
+ * Restrict:
+ *   - PAYU_MODE=test → only DEMO_USERNAMES unless PAYU_ALLOW_ALL=1
+ *   - PAYU_MODE=live → all users, unless PAYU_DEMO_ONLY=1 (live endpoint, demo user only)
  *
  * Deploy:
  *   supabase functions deploy payu-create-payment --no-verify-jwt
  *
  * Secrets (Supabase → Edge Functions → Secrets):
- *   PAYU_KEY   = p3geOd          (test key)
- *   PAYU_SALT  = tziVfn9F4ahPyAhCUSYKkv87iaOw5XkX
- *   PAYU_MODE  = test            (or "live")
+ *   PAYU_KEY, PAYU_SALT, PAYU_MODE=test|live
+ *   PAYU_ALLOW_ALL=1   (optional, open test mode to all users)
+ *   PAYU_DEMO_ONLY=1  (optional: live keys/URL but only xyz111 — use while pilot-testing)
  *
  * Client calls this, receives form fields, then auto-POSTs to PayU.
  */
@@ -23,7 +26,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-/** Demo customer usernames allowed to use PayU (lowercase). Expand later. */
+/** When PAYU_MODE=test and PAYU_ALLOW_ALL is not set, only these usernames. */
 const DEMO_USERNAMES = new Set(["xyz111"]);
 
 function sha512Hex(input: string): string {
@@ -91,12 +94,18 @@ Deno.serve(async (req) => {
     );
   }
 
-  // Restrict to demo customer only
-  if (!DEMO_USERNAMES.has(loginUsername)) {
+  // Live + PAYU_DEMO_ONLY=1 → real PayU endpoint, still only demo user
+  const demoOnly =
+    (Deno.env.get("PAYU_DEMO_ONLY") || "").trim() === "1";
+  const allowAll =
+    !demoOnly &&
+    (mode === "live" ||
+      (Deno.env.get("PAYU_ALLOW_ALL") || "").trim() === "1");
+  if (!allowAll && !DEMO_USERNAMES.has(loginUsername)) {
     return new Response(
       JSON.stringify({
-        error: "PayU test is enabled only for demo customer",
-        hint: "login_username must be xyz111",
+        error: "PayU is enabled only for demo customer",
+        hint: "login_username must be xyz111, or remove PAYU_DEMO_ONLY and use PAYU_MODE=live",
       }),
       {
         status: 403,
