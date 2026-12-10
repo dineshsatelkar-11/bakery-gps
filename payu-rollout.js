@@ -143,7 +143,7 @@
     btn.type = 'button';
     btn.id = 'pay-txns-btn';
     btn.setAttribute('data-tab', 'pay-txns');
-    btn.textContent = '\ud83d\udcb3 Transactions';
+    btn.textContent = '💳 Transactions';
     btn.onclick = function () { showTxnTab(); };
     tabs.appendChild(btn);
 
@@ -151,29 +151,111 @@
     page.className = 'page';
     page.id = 'pg-pay-txns';
     page.innerHTML =
-      '<div style="font-size:13px;font-weight:900;color:#4a2f14;margin-bottom:6px">\ud83d\udcb3 PayU transactions</div>' +
-      '<div style="font-size:11px;color:#8a7a6a;margin-bottom:10px;line-height:1.45">Every PayU try: started, success, failed. Shows shop, amount, txn id, status.</div>' +
+      '<div style="font-size:13px;font-weight:900;color:#4a2f14;margin-bottom:6px">💳 PayU transactions</div>' +
+      '<div style="font-size:11px;color:#8a7a6a;margin-bottom:10px;line-height:1.45">Filter by status and shop. Each row shows how many invoices were in that payment.</div>' +
       '<div class="card" style="padding:12px;margin-bottom:10px">' +
-        '<div style="font-size:12px;font-weight:900;color:#4a2f14;margin-bottom:6px">Enable PayU</div>' +
+        '<div style="font-size:12px;font-weight:900;color:#4a2f14;margin-bottom:6px">Enable PayU for customers</div>' +
         '<label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;margin-bottom:8px">' +
           '<input type="checkbox" id="payu-open-all" style="width:18px;height:18px"> Enable for all customers' +
         '</label>' +
-        '<div style="font-size:11px;color:#8a7a6a;margin-bottom:6px">Or enable selected shops (one per line: shop_id or login username)</div>' +
-        '<textarea id="payu-enabled-list" rows="4" style="width:100%;padding:8px;border:1.5px solid #e8dfd2;border-radius:10px;font-size:12px;font-family:monospace;box-sizing:border-box" placeholder="xyz111\n3249544000000119101"></textarea>' +
+        '<div style="font-size:11px;color:#8a7a6a;margin-bottom:6px">Search and select shops to enable (pilot). Selected shops are listed below.</div>' +
+        '<input type="search" id="payu-shop-search" placeholder="Search shop name / username / id…" style="width:100%;padding:9px 10px;border:1.5px solid #e8dfd2;border-radius:10px;font-size:13px;box-sizing:border-box;margin-bottom:6px">' +
+        '<div id="payu-shop-results" style="max-height:160px;overflow:auto;border:1px solid #f0e8dc;border-radius:10px;display:none;background:#fff"></div>' +
+        '<div id="payu-enabled-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"></div>' +
         '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
-          '<button type="button" class="btn-sm" style="background:#4a2f14;color:#fff;padding:8px 12px;border:none;border-radius:8px;font-weight:800" onclick="window._payuSaveEnable()">Save enable list</button>' +
-          '<button type="button" class="btn-sm btn-grey" style="padding:8px 12px" onclick="window._payuLoadTxns()">\u21bb Refresh txns</button>' +
+          '<button type="button" class="btn-sm" style="background:#4a2f14;color:#fff;padding:8px 12px;border:none;border-radius:8px;font-weight:800" onclick="window._payuSaveEnable()">Save</button>' +
         '</div>' +
         '<div id="payu-enable-msg" style="font-size:11px;margin-top:6px;font-family:monospace;color:#8a7a6a"></div>' +
       '</div>' +
-      '<div id="payu-txn-list"><div style="text-align:center;padding:16px;color:#8a7a6a;font-size:12px">Open tab to load\u2026</div></div>';
+      '<div class="card" style="padding:12px;margin-bottom:10px">' +
+        '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end">' +
+          '<div style="min-width:140px;flex:1">' +
+            '<div style="font-size:10px;font-weight:800;color:#8a7a6a;margin-bottom:4px">STATUS</div>' +
+            '<select id="payu-filter-status" style="width:100%;padding:9px 10px;border:1.5px solid #e8dfd2;border-radius:10px;font-size:13px;background:#fff">' +
+              '<option value="">All</option>' +
+              '<option value="success">Success</option>' +
+              '<option value="failed">Failed</option>' +
+              '<option value="started">Started / Pending</option>' +
+              '<option value="abandoned">Abandoned</option>' +
+            '</select>' +
+          '</div>' +
+          '<div style="min-width:160px;flex:1">' +
+            '<div style="font-size:10px;font-weight:800;color:#8a7a6a;margin-bottom:4px">SHOP</div>' +
+            '<input type="search" id="payu-filter-shop" placeholder="Shop name / id…" style="width:100%;padding:9px 10px;border:1.5px solid #e8dfd2;border-radius:10px;font-size:13px;box-sizing:border-box">' +
+          '</div>' +
+          '<button type="button" class="btn-sm btn-grey" style="padding:10px 12px" onclick="window._payuLoadTxns()">↻ Refresh</button>' +
+        '</div>' +
+      '</div>' +
+      '<div id="payu-txn-list"><div style="text-align:center;padding:16px;color:#8a7a6a;font-size:12px">Open tab to load…</div></div>';
     var host = document.querySelector('.page') ? document.querySelector('.page').parentNode : document.body;
     host.appendChild(page);
 
+    window._payuEnabled = [];
+    window._payuShops = [];
+
+    function paintChips() {
+      var el = document.getElementById('payu-enabled-chips');
+      if (!el) return;
+      var list = window._payuEnabled || [];
+      if (!list.length) { el.innerHTML = '<div style="font-size:11px;color:#8a7a6a">No shops selected.</div>'; return; }
+      el.innerHTML = list.map(function (id, i) {
+        var shop = (window._payuShops || []).find(function (s) {
+          return String(s.shop_id || '') === String(id) || String(s.login_username || s.username || '').toLowerCase() === String(id).toLowerCase();
+        });
+        var label = shop ? ((shop.name || shop.shop_name || id) + (shop.login_username ? ' · ' + shop.login_username : '')) : id;
+        return '<span style="background:#f0e8dc;color:#4a2f14;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:700">' +
+          esc(label) + ' <button type="button" data-i="' + i + '" style="border:none;background:transparent;color:#c8382a;font-weight:900;cursor:pointer">×</button></span>';
+      }).join('');
+      el.querySelectorAll('button[data-i]').forEach(function (b) {
+        b.onclick = function () {
+          var i = parseInt(b.getAttribute('data-i'), 10);
+          window._payuEnabled.splice(i, 1);
+          paintChips();
+        };
+      });
+    }
+
+    function paintShopResults(q) {
+      var box = document.getElementById('payu-shop-results');
+      if (!box) return;
+      q = String(q || '').trim().toLowerCase();
+      if (!q) { box.style.display = 'none'; box.innerHTML = ''; return; }
+      var shops = (window._payuShops || []).filter(function (s) {
+        var hay = [s.name, s.shop_name, s.shop_id, s.customer_id, s.login_username, s.username, s.mobile].join(' ').toLowerCase();
+        return hay.indexOf(q) >= 0;
+      }).slice(0, 12);
+      if (!shops.length) { box.style.display = 'block'; box.innerHTML = '<div style="padding:8px 10px;font-size:12px;color:#8a7a6a">No match</div>'; return; }
+      box.style.display = 'block';
+      box.innerHTML = shops.map(function (s, i) {
+        var name = s.name || s.shop_name || s.shop_id || 'Shop';
+        var sub = [s.login_username || s.username || '', s.shop_id || ''].filter(Boolean).join(' · ');
+        return '<button type="button" data-i="' + i + '" style="display:block;width:100%;text-align:left;border:none;border-bottom:1px solid #f0e8dc;background:#fff;padding:8px 10px;cursor:pointer">' +
+          '<div style="font-size:13px;font-weight:700;color:#1e293b">' + esc(name) + '</div>' +
+          '<div style="font-size:10px;color:#8a7a6a;font-family:monospace">' + esc(sub) + '</div></button>';
+      }).join('');
+      box.querySelectorAll('button').forEach(function (b) {
+        b.onclick = function () {
+          var s = shops[parseInt(b.getAttribute('data-i'), 10)];
+          var id = String(s.shop_id || s.customer_id || s.login_username || s.username || '').trim();
+          if (id && window._payuEnabled.indexOf(id) < 0) window._payuEnabled.push(id);
+          var search = document.getElementById('payu-shop-search');
+          if (search) search.value = '';
+          box.style.display = 'none';
+          paintChips();
+        };
+      });
+    }
+
+    var searchEl = document.getElementById('payu-shop-search');
+    if (searchEl) searchEl.addEventListener('input', function () { paintShopResults(searchEl.value); });
+    var stEl = document.getElementById('payu-filter-status');
+    var shEl = document.getElementById('payu-filter-shop');
+    if (stEl) stEl.addEventListener('change', function () { window._payuLoadTxns(); });
+    if (shEl) shEl.addEventListener('input', function () { window._payuLoadTxns(); });
+
     window._payuSaveEnable = function () {
       var open = !!(document.getElementById('payu-open-all') || {}).checked;
-      var raw = String((document.getElementById('payu-enabled-list') || {}).value || '');
-      var list = raw.split(/[\n,]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+      var list = (window._payuEnabled || []).slice();
       var msg = document.getElementById('payu-enable-msg');
       Promise.all([
         apiPost({ action: 'setSetting', key: 'payu_open_to_all', value: open ? 'true' : 'false' }),
@@ -188,54 +270,85 @@
     };
 
     window._payuLoadEnable = function () {
-      loadGate().then(function () {
+      var loadShops = (typeof api === 'function')
+        ? api({ action: 'getShops' }).catch(function () { return []; })
+        : Promise.resolve([]);
+      Promise.all([loadGate(), loadShops]).then(function (res) {
+        window._payuShops = Array.isArray(res[1]) ? res[1] : [];
+        window._payuEnabled = (gate.shops || []).slice();
         var cb = document.getElementById('payu-open-all');
-        var ta = document.getElementById('payu-enabled-list');
         if (cb) cb.checked = !!gate.openAll;
-        if (ta) ta.value = (gate.shops || []).join('\n');
+        paintChips();
       });
     };
 
+    window._payuAllTxns = [];
     window._payuLoadTxns = function () {
       var listEl = document.getElementById('payu-txn-list');
       if (!listEl || typeof CONFIG === 'undefined') return;
-      listEl.innerHTML = '<div style="text-align:center;padding:16px;color:#8a7a6a;font-size:12px">Loading\u2026</div>';
-      var url = CONFIG.SUPABASE_URL + '/rest/v1/payment_attempts?select=*&order=started_at.desc&limit=50';
+      listEl.innerHTML = '<div style="text-align:center;padding:16px;color:#8a7a6a;font-size:12px">Loading…</div>';
+      var url = CONFIG.SUPABASE_URL + '/rest/v1/payment_attempts?select=*&order=started_at.desc&limit=100';
       fetch(url, {
         headers: {
           apikey: CONFIG.SUPABASE_ANON_KEY,
           Authorization: 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
         }
       }).then(function (r) { return r.ok ? r.json() : []; }).then(function (rows) {
-        rows = Array.isArray(rows) ? rows : [];
-        if (!rows.length) {
-          listEl.innerHTML = '<div style="text-align:center;padding:16px;color:#8a7a6a;font-size:12px">No transactions yet.</div>';
-          return;
-        }
-        listEl.innerHTML = rows.map(function (r) {
-          var st = String(r.status || 'started').toLowerCase();
-          var ok = st === 'success';
-          var fail = st === 'failed' || st === 'abandoned';
-          var color = ok ? '#1a5a38' : (fail ? '#c8382a' : '#7a4800');
-          var when = r.completed_at || r.started_at || '';
-          var whenS = when ? new Date(when).toLocaleString('en-IN') : '';
-          var amt = r.amount != null ? Number(r.amount) : 0;
-          return '<div class="card" style="padding:10px 12px;margin-bottom:8px">' +
-            '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center">' +
-              '<div><b>' + esc(r.shop_name || r.shop_id || '\u2014') + '</b>' +
-                '<div style="font-size:11px;color:#8a7a6a;font-family:monospace">' + esc(r.login_username || '') + '</div></div>' +
-              '<div style="text-align:right"><div style="font-weight:900">\u20b9' + amt.toLocaleString('en-IN', { maximumFractionDigits: 2 }) + '</div>' +
-                '<div style="font-size:11px;font-weight:800;color:' + color + '">' + esc(st) + '</div></div>' +
-            '</div>' +
-            '<div style="font-size:11px;color:#64748b;margin-top:6px">' + esc(whenS) + (r.payment_mode ? ' \u00b7 ' + esc(r.payment_mode) : '') + '</div>' +
-            '<div style="font-size:10px;color:#94a3b8;font-family:monospace;margin-top:2px">txn ' + esc(r.txnid || '') +
-              (r.mihpayid ? ' \u00b7 id ' + esc(r.mihpayid) : '') + '</div>' +
-            (r.error_message ? '<div style="font-size:11px;color:#c8382a;margin-top:4px">' + esc(String(r.error_message).slice(0, 160)) + '</div>' : '') +
-          '</div>';
-        }).join('');
+        window._payuAllTxns = Array.isArray(rows) ? rows : [];
+        window._payuRenderTxns();
       }).catch(function (e) {
         listEl.innerHTML = '<div style="color:#c8382a;font-size:12px;padding:12px">Failed to load: ' + esc(e && e.message ? e.message : e) + '</div>';
       });
+    };
+
+    window._payuRenderTxns = function () {
+      var listEl = document.getElementById('payu-txn-list');
+      if (!listEl) return;
+      var statusF = String((document.getElementById('payu-filter-status') || {}).value || '').toLowerCase();
+      var shopF = String((document.getElementById('payu-filter-shop') || {}).value || '').trim().toLowerCase();
+      var rows = (window._payuAllTxns || []).filter(function (r) {
+        var st = String(r.status || 'started').toLowerCase();
+        if (statusF === 'started' && st !== 'started' && st !== 'pending') return false;
+        if (statusF && statusF !== 'started' && st !== statusF) return false;
+        if (shopF) {
+          var hay = [r.shop_name, r.shop_id, r.login_username].join(' ').toLowerCase();
+          if (hay.indexOf(shopF) < 0) return false;
+        }
+        return true;
+      });
+      if (!rows.length) {
+        listEl.innerHTML = '<div style="text-align:center;padding:16px;color:#8a7a6a;font-size:12px">No transactions for this filter.</div>';
+        return;
+      }
+      listEl.innerHTML = rows.map(function (r) {
+        var st = String(r.status || 'started').toLowerCase();
+        var ok = st === 'success';
+        var fail = st === 'failed' || st === 'abandoned';
+        var color = ok ? '#1a5a38' : (fail ? '#c8382a' : '#7a4800');
+        var when = r.completed_at || r.started_at || '';
+        var whenS = when ? new Date(when).toLocaleString('en-IN') : '';
+        var amt = r.amount != null ? Number(r.amount) : 0;
+        var ids = [];
+        try { ids = Array.isArray(r.order_ids) ? r.order_ids : (r.order_ids ? JSON.parse(r.order_ids) : []); } catch (e) { ids = []; }
+        if (!Array.isArray(ids)) ids = [];
+        var inv = r.invoice_numbers ? String(r.invoice_numbers) : '';
+        var invLine = ids.length
+          ? (ids.length + ' invoice' + (ids.length === 1 ? '' : 's') + (inv ? ': ' + inv : ' · order ' + ids.join(', ')))
+          : (inv ? inv : 'No invoice linked');
+        return '<div class="card" style="padding:10px 12px;margin-bottom:8px">' +
+          '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center">' +
+            '<div><b>' + esc(r.shop_name || r.shop_id || '—') + '</b>' +
+              '<div style="font-size:11px;color:#8a7a6a;font-family:monospace">' + esc(r.login_username || '') + '</div></div>' +
+            '<div style="text-align:right"><div style="font-weight:900">₹' + amt.toLocaleString('en-IN', { maximumFractionDigits: 2 }) + '</div>' +
+              '<div style="font-size:11px;font-weight:800;color:' + color + '">' + esc(st) + '</div></div>' +
+          '</div>' +
+          '<div style="font-size:11px;color:#64748b;margin-top:6px">' + esc(whenS) + (r.payment_mode ? ' · ' + esc(r.payment_mode) : '') + '</div>' +
+          '<div style="font-size:11px;color:#4a2f14;margin-top:4px;font-weight:700">' + esc(invLine) + '</div>' +
+          '<div style="font-size:10px;color:#94a3b8;font-family:monospace;margin-top:2px">txn ' + esc(r.txnid || '') +
+            (r.mihpayid ? ' · id ' + esc(r.mihpayid) : '') + '</div>' +
+          (r.error_message ? '<div style="font-size:11px;color:#c8382a;margin-top:4px">' + esc(String(r.error_message).slice(0, 160)) + '</div>' : '') +
+        '</div>';
+      }).join('');
     };
 
     window._payuShowTxnTab = showTxnTab = function () {
@@ -247,6 +360,17 @@
       });
       window._payuLoadEnable();
       window._payuLoadTxns();
+    };
+
+    // Hide Transactions when another Payments tab is opened
+    if (typeof window.payShowTab === 'function' && !window._payuTabPatched) {
+      var orig = window.payShowTab;
+      window.payShowTab = function (tab) {
+        var pg = document.getElementById('pg-pay-txns');
+        if (pg && tab !== 'pay-txns') pg.classList.remove('active');
+        return orig(tab);
+      };
+      window._payuTabPatched = true;
     }
   }
 
