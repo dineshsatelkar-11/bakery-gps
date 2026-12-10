@@ -53,6 +53,7 @@ var STATIC = [
   '/index.html',
   '/admin.html',
   '/admin-payments.html',
+  '/admin-payments',
   '/driver.html',
   '/order.html',
   '/kitchen.html',
