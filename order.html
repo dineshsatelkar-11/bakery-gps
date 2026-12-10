@@ -2678,6 +2678,25 @@
             var errTxt = (res && res.error) ? String(res.error) : 'try again';
             var isClosed = /orders are currently closed|order window/i.test(errTxt);
             var isBlock = /block|hold|unpaid|dues/i.test(errTxt);
+            if (!isClosed && !isBlock && !isEdit) {
+              apiPost({
+                action: 'enqueueOrderJob',
+                shop_id: session.shop_id,
+                shop_name: session.shop_name,
+                delivery_date: date,
+                items: items,
+                qty: qtys,
+                item_ids: ids,
+                note: note,
+                last_error: errTxt
+              }).then(function(q){
+                var msgEl = document.getElementById('orderMsg');
+                if (q && q.ok) {
+                  msgEl.textContent = 'Order saved in queue. Admin will retry it — you do not need to place again.';
+                  msgEl.className = 'msg ok';
+                }
+              }).catch(function(){});
+            }
             pvMsg.textContent = '❌ ' + errTxt;
             pvMsg.className='msg er'; pvMsg.style.display='block';
             if (isClosed) {

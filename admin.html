@@ -1689,6 +1689,19 @@
             <button type="button" id="ordSeg-more" onclick="openOrdersTools()">⋯ More</button>
         </div>
     </div>
+    <div class="card" id="orderPlaceQueue" style="margin-bottom:10px;padding:12px;border:1.5px solid #ffe082;background:#fffaf0">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+                <div style="font-size:13px;font-weight:900;color:#7a4800">⚠️ Place-order queue</div>
+                <div style="font-size:11px;color:#8a7a6a">Orders that failed to save. Retry them here.</div>
+            </div>
+            <div style="display:flex;gap:6px">
+                <button type="button" class="btn-sm btn-grey" onclick="loadOrderPlaceQueue()">↻ Refresh</button>
+                <button type="button" class="btn-sm" style="background:#4a2f14;color:#fff" onclick="retryAllOrderJobs()">Retry pending</button>
+            </div>
+        </div>
+        <div id="orderPlaceQueueList" style="margin-top:8px;font-size:12px;color:#8a7a6a">Open Orders to load…</div>
+    </div>
     <!-- Pending orders alert banner -->
     <div id="pendingOrdersBanner" style="display:none;background:#fff8e1;border:1.5px solid #ffe082;border-radius:12px;padding:11px 14px;margin-bottom:10px;font-size:13px;font-weight:800;color:#7a4800;text-align:center;cursor:pointer" onclick="setCoStatusFilter('pending')">
         ⏳ <span id="pendingOrdersCount">0</span> order(s) waiting for your approval — tap to view
@@ -5890,7 +5903,52 @@ if(tbQueue) tbQueue.textContent = '⚠️ Queue ('+data.length+')';
         '<tr class="total-row"><td colspan="2">GRAND TOTAL</td><td class="item-qty">'+grandTotal+'</td></tr>'+
       '</table>');
       win.document.write('<div class="footer">Printed: '+new Date().toLocaleString('en-IN')+' · IBCAB by Satelkar\'s Logistics</div>');
-      win.document.write('</body></html>');
+      win.document.write('<script>
+    function loadOrderPlaceQueue(){
+      var el = document.getElementById('orderPlaceQueueList');
+      if (!el || typeof api !== 'function') return;
+      el.textContent = 'Loading…';
+      api({ action: 'getOrderJobs', status: 'all', limit: 30 }).then(function(rows){
+        rows = Array.isArray(rows) ? rows : [];
+        var open = rows.filter(function(r){ return r.status === 'pending' || r.status === 'failed'; });
+        if (!open.length) { el.innerHTML = '<div style="color:#1a5a38;font-weight:700">No failed placements.</div>'; return; }
+        el.innerHTML = open.map(function(r){
+          var st = String(r.status || '');
+          var color = st === 'failed' ? '#c8382a' : '#7a4800';
+          return '<div style="border:1px solid #ffe082;border-radius:10px;padding:8px 10px;margin-top:6px;background:#fff">' +
+            '<div style="display:flex;justify-content:space-between;gap:8px">' +
+              '<b>' + (r.shop_name || r.shop_id || '—') + '</b>' +
+              '<span style="color:' + color + ';font-weight:800">' + st + '</span></div>' +
+            '<div style="font-size:11px;color:#8a7a6a">' + (r.delivery_date || '') + ' · ' + (r.items || '').slice(0, 80) + '</div>' +
+            (r.last_error ? '<div style="font-size:11px;color:#c8382a;margin-top:4px">' + String(r.last_error).slice(0, 140) + '</div>' : '') +
+            '<button type="button" class="btn-sm" style="margin-top:6px;background:#4a2f14;color:#fff" onclick="retryOrderJob(' + r.id + ')">Retry</button>' +
+          '</div>';
+        }).join('');
+      }).catch(function(e){
+        el.textContent = 'Queue not ready — run supabase/order-jobs-setup.sql';
+      });
+    }
+    function retryOrderJob(id){
+      apiPost({ action: 'retryOrderJob', id: id }).then(function(){
+        loadOrderPlaceQueue();
+        try { loadCustOrders(); } catch(e){}
+      });
+    }
+    function retryAllOrderJobs(){
+      api({ action: 'getOrderJobs', status: 'all', limit: 30 }).then(function(rows){
+        rows = (Array.isArray(rows) ? rows : []).filter(function(r){ return r.status === 'pending' || r.status === 'failed'; });
+        var chain = Promise.resolve();
+        rows.forEach(function(r){
+          chain = chain.then(function(){ return apiPost({ action: 'retryOrderJob', id: r.id }); });
+        });
+        chain.then(function(){ loadOrderPlaceQueue(); try { loadCustOrders(); } catch(e){} });
+      });
+    }
+    window.loadOrderPlaceQueue = loadOrderPlaceQueue;
+    window.retryOrderJob = retryOrderJob;
+    window.retryAllOrderJobs = retryAllOrderJobs;
+</script>
+</body></html>');
       win.document.close();
       win.focus();
       setTimeout(function(){ win.print(); }, 400);
@@ -11044,6 +11102,7 @@ onStaffRoleChange();
     }
 
     function loadCustOrders(){
+      try { loadOrderPlaceQueue(); } catch(eQ){}
       var date   = document.getElementById('co-date').value;
       var status = document.getElementById('co-status').value || '';
       _coStatusFilter = status;

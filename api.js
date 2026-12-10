@@ -2330,7 +2330,70 @@ function normalizeProducts(list) {
         });
       }
 
-      // ── ZOHO BOOKS (TESTING MODE) ─────────────────────────────────────────────
+      case 'enqueueOrderJob': {
+        var job = {
+          shop_id: b.shop_id != null ? String(b.shop_id) : null,
+          shop_name: b.shop_name || null,
+          delivery_date: b.delivery_date || null,
+          items: b.items || null,
+          qty: b.qty || null,
+          item_ids: b.item_ids || null,
+          note: b.note || null,
+          payload: {
+            shop_id: b.shop_id, shop_name: b.shop_name, delivery_date: b.delivery_date,
+            items: b.items, qty: b.qty, item_ids: b.item_ids, note: b.note || ''
+          },
+          status: 'pending',
+          last_error: b.last_error || null,
+          attempts: 0
+        };
+        return sbPost('order_jobs', job).then(function(res){
+          return { ok: !!(res && res.ok !== false), id: res && res.id };
+        }).catch(function(e){
+          return { ok: false, error: String(e && e.message || e) };
+        });
+      }
+
+      case 'getOrderJobs': {
+        var ojUrl = BASE + '/order_jobs?select=*&order=created_at.desc&limit=' + encodeURIComponent(String(b.limit || 50));
+        if (b.status && b.status !== 'all') ojUrl += '&status=eq.' + encodeURIComponent(String(b.status));
+        return fetch(ojUrl, { headers: hdrs() }).then(function(r){ return r.ok ? r.json() : []; }).catch(function(){ return []; });
+      }
+
+      case 'retryOrderJob': {
+        var jid = b.id;
+        if (!jid) return Promise.resolve({ ok: false, error: 'Missing id' });
+        return fetch(BASE + '/order_jobs?id=eq.' + encodeURIComponent(jid) + '&select=*', { headers: hdrs() })
+          .then(function(r){ return r.ok ? r.json() : []; })
+          .then(function(rows){
+            var job = Array.isArray(rows) && rows[0] ? rows[0] : null;
+            if (!job) return { ok: false, error: 'Job not found' };
+            var payload = job.payload || {
+              shop_id: job.shop_id, shop_name: job.shop_name, delivery_date: job.delivery_date,
+              items: job.items, qty: job.qty, item_ids: job.item_ids, note: job.note
+            };
+            return api({ action: 'placeCustomerOrder',
+              shop_id: payload.shop_id, shop_name: payload.shop_name,
+              delivery_date: payload.delivery_date, items: payload.items,
+              qty: payload.qty, item_ids: payload.item_ids, note: payload.note || ''
+            }).then(function(res){
+              var ok = !!(res && res.ok);
+              var patch = {
+                attempts: (job.attempts || 0) + 1,
+                updated_at: new Date().toISOString(),
+                status: ok ? 'done' : (((job.attempts || 0) + 1) >= (job.max_attempts || 5) ? 'dead' : 'failed'),
+                last_error: ok ? null : String((res && res.error) || 'place failed'),
+                finished_at: ok ? new Date().toISOString() : null,
+                order_id: ok && res.id ? res.id : job.order_id
+              };
+              return sbPatch('order_jobs', { id: jid }, patch).then(function(){
+                return { ok: ok, error: patch.last_error, status: patch.status };
+              });
+            });
+          });
+      }
+
+            // ── ZOHO BOOKS (TESTING MODE) ─────────────────────────────────────────────
       case 'zohoSyncCustomer':
         console.log('[ZOHO TESTING] Sync customer →', { customer_id: b.customer_id, name: b.name });
         return Promise.resolve({ ok: true, zoho_contact_id: 'TEST-CUST-' + b.customer_id });
