@@ -403,13 +403,18 @@
         return true;
       });
       var totalEl = document.getElementById('payu-txn-total');
-      var successAmt = rows.filter(function (r) { return String(r.status || '').toLowerCase() === 'success'; })
-        .reduce(function (s, r) { return s + (Number(r.amount) || 0); }, 0);
-      var allAmt = rows.reduce(function (s, r) { return s + (Number(r.amount) || 0); }, 0);
+      var successRows = rows.filter(function (r) { return String(r.status || '').toLowerCase() === 'success'; });
+      var failRows = rows.filter(function (r) { var s = String(r.status || '').toLowerCase(); return s === 'failed' || s === 'abandoned'; });
+      var pendRows = rows.filter(function (r) { var s = String(r.status || '').toLowerCase(); return s === 'started' || s === 'pending'; });
+      var successAmt = successRows.reduce(function (s, r) { return s + (Number(r.amount) || 0); }, 0);
       if (totalEl) {
-        totalEl.innerHTML = rows.length + ' transaction' + (rows.length === 1 ? '' : 's') +
-          ' · success <span style="color:#1a5a38">₹' + successAmt.toLocaleString('en-IN', { maximumFractionDigits: 2 }) + '</span>' +
-          ' · listed ₹' + allAmt.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+        totalEl.innerHTML =
+          '<div class="stats-grid">' +
+            '<div class="stat"><div class="stat-n">' + rows.length + '</div><div class="stat-l">Transactions</div></div>' +
+            '<div class="stat" style="background:#e8f5e9;border-color:#a5d6a7"><div class="stat-n" style="color:#1a5a38">₹' + successAmt.toLocaleString('en-IN', { maximumFractionDigits: 0 }) + '</div><div class="stat-l">Received</div></div>' +
+            '<div class="stat" style="background:#fde8e8;border-color:#f0b0b0"><div class="stat-n" style="color:#c8382a">' + failRows.length + '</div><div class="stat-l">Failed</div></div>' +
+            '<div class="stat" style="background:#fff8e1;border-color:#ffe082"><div class="stat-n" style="color:#7a4800">' + pendRows.length + '</div><div class="stat-l">Pending</div></div>' +
+          '</div>';
       }
       if (!rows.length) {
         listEl.innerHTML = '<div style="text-align:center;padding:16px;color:#8a7a6a;font-size:12px">No transactions for this filter.</div>';
@@ -427,22 +432,45 @@
         try { ids = Array.isArray(r.order_ids) ? r.order_ids : (r.order_ids ? JSON.parse(r.order_ids) : []); } catch (e) { ids = []; }
         if (!Array.isArray(ids)) ids = [];
         var inv = r.invoice_numbers ? String(r.invoice_numbers) : '';
-        var invLine = ids.length
-          ? (ids.length + ' invoice' + (ids.length === 1 ? '' : 's') + (inv ? ': ' + inv : ' · order ' + ids.join(', ')))
-          : (inv ? inv : 'No invoice linked');
+        var invNums = inv ? inv.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : [];
+        var invRows = '';
+        if (invNums.length) {
+          invRows = invNums.map(function (n) {
+            return '<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #f0e8dc;font-size:12px">' +
+              '<span style="font-weight:700;color:#4a2f14">' + esc(n) + '</span>' +
+              '<span style="color:#8a7a6a">Invoice</span></div>';
+          }).join('');
+        } else if (ids.length) {
+          invRows = ids.map(function (id) {
+            return '<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #f0e8dc;font-size:12px">' +
+              '<span style="font-weight:700;color:#4a2f14">Order #' + esc(id) + '</span>' +
+              '<span style="color:#8a7a6a">Included</span></div>';
+          }).join('');
+        } else {
+          invRows = '<div style="font-size:11px;color:#8a7a6a;padding:6px 0">No invoice linked</div>';
+        }
+        var count = invNums.length || ids.length;
         var bg = ok ? '#f1f8f4' : (fail ? '#fff5f5' : '#fffaf0');
         var border = ok ? '#a5d6a7' : (fail ? '#f0b0b0' : '#ffe082');
-        return '<div class="card" style="padding:10px 12px;margin-bottom:8px;background:' + bg + ';border:1.5px solid ' + border + '">' +
-          '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center">' +
-            '<div><b>' + esc(r.shop_name || r.shop_id || '—') + '</b>' +
-              '<div style="font-size:11px;color:#8a7a6a;font-family:monospace">' + esc(r.login_username || '') + '</div></div>' +
-            '<div style="text-align:right"><div style="font-weight:900">₹' + amt.toLocaleString('en-IN', { maximumFractionDigits: 2 }) + '</div>' +
-              '<div style="font-size:11px;font-weight:800;color:' + color + '">' + esc(st) + '</div></div>' +
+        var badgeBg = ok ? '#e8f5e9' : (fail ? '#fde8e8' : '#fff8e1');
+        return '<div class="card" style="padding:12px 14px;margin-bottom:10px;background:' + bg + ';border:1.5px solid ' + border + '">' +
+          '<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">' +
+            '<div style="min-width:0">' +
+              '<div style="font-size:14px;font-weight:900;color:#4a2f14">' + esc(r.shop_name || r.shop_id || '—') + '</div>' +
+              '<div style="font-size:11px;color:#8a7a6a;margin-top:2px">' + esc(whenS) + (r.payment_mode ? ' · ' + esc(r.payment_mode) : '') + '</div>' +
+            '</div>' +
+            '<div style="text-align:right;flex-shrink:0">' +
+              '<div style="font-size:16px;font-weight:900;color:#4a2f14">₹' + amt.toLocaleString('en-IN', { maximumFractionDigits: 2 }) + '</div>' +
+              '<span style="display:inline-block;margin-top:4px;background:' + badgeBg + ';color:' + color + ';border-radius:6px;padding:2px 8px;font-size:10px;font-weight:800">' + esc(st) + '</span>' +
+            '</div>' +
           '</div>' +
-          '<div style="font-size:11px;color:#64748b;margin-top:6px">' + esc(whenS) + (r.payment_mode ? ' · ' + esc(r.payment_mode) : '') + '</div>' +
-          '<div style="font-size:11px;color:#4a2f14;margin-top:4px;font-weight:700">' + esc(invLine) + '</div>' +
-          '<div style="font-size:10px;color:#94a3b8;font-family:monospace;margin-top:2px">txn ' + esc(r.txnid || '') +
-            (r.mihpayid ? ' · id ' + esc(r.mihpayid) : '') + '</div>' +
+          '<div style="margin-top:8px;padding-top:6px;border-top:1px solid #efe8dc">' +
+            '<div style="font-size:10px;font-weight:800;color:#8a7a6a;letter-spacing:.3px;margin-bottom:4px">' +
+              (count ? (count + ' INVOICE' + (count === 1 ? '' : 'S')) : 'INVOICES') + '</div>' +
+            invRows +
+          '</div>' +
+          '<div style="font-size:10px;color:#94a3b8;font-family:monospace;margin-top:6px">txn ' + esc(r.txnid || '') +
+            (r.mihpayid ? ' · ' + esc(r.mihpayid) : '') + '</div>' +
           (r.error_message ? '<div style="font-size:11px;color:#c8382a;margin-top:4px">' + esc(String(r.error_message).slice(0, 160)) + '</div>' : '') +
         '</div>';
       }).join('');

@@ -4845,17 +4845,34 @@ function _payUnpaidTotal(){
         var oid = String(o.id).replace(/'/g,'');
         var borderCol = isChallan ? '#ffe082' : (isDraft ? '#e0e0e0' : '#e2e8f0');
         var amtColor = isDraft ? '#616161' : (isChallan ? '#7a4800' : '#c8382a');
-        return '<div style="background:#fff;border:1.5px solid '+borderCol+';border-radius:12px;padding:12px;margin-bottom:8px'+(isDraft?';opacity:.95':'')+'">'+
-            '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center">'+
-              '<div style="font-size:13px;font-weight:800">'+(o.zoho_invoice_number||('Order #'+o.id))+'</div><div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end">'+badge+'</div>'+
+        return '<div style="background:#fff;border:1.5px solid '+borderCol+';border-radius:0;padding:12px 14px;border-bottom:1px solid #e8dfd2'+(isDraft?';opacity:.95':'')+'">'+
+            '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">'+
+              '<div style="min-width:0;flex:1">'+
+                '<div style="font-size:14px;font-weight:800;color:#1e293b">'+(o.zoho_invoice_number||('Order #'+o.id))+'</div>'+
+                '<div style="font-size:11px;color:#64748b;margin-top:3px">'+esc(o.delivery_date||'—')+zst+'</div>'+
+                '<div style="margin-top:6px">'+badge+'</div>'+
+              '</div>'+
+              '<div style="font-size:16px;font-weight:900;color:'+amtColor+';white-space:nowrap">₹'+due.toLocaleString('en-IN',{maximumFractionDigits:2})+'</div>'+
             '</div>'+
-            '<div style="font-size:11px;color:#64748b;font-family:monospace;margin-top:4px">'+esc(o.delivery_date||'')+zst+' · <b style="color:'+amtColor+'">₹'+due.toLocaleString('en-IN',{maximumFractionDigits:2})+'</b></div>'+
             taxLine+
             draftNote+
             proofLine+
-            '<button type="button" onclick="openInvoicePreview(\''+oid+'\')" style="width:100%;margin-top:10px;background:#1e293b;color:#fff;border:none;border-radius:12px;padding:12px 14px;font-size:13px;font-weight:800;cursor:pointer;font-family:-apple-system,sans-serif;-webkit-tap-highlight-color:transparent">📄 View '+esc(docType)+' preview</button>'+
+            '<button type="button" onclick="openInvoicePreview(\''+oid+'\')" style="margin-top:8px;background:transparent;color:#4a2f14;border:1px solid #e8dfd2;border-radius:8px;padding:6px 10px;font-size:11px;font-weight:700;cursor:pointer">View '+esc(docType)+'</button>'+
           '</div>';
       }).join('');
+      var cartTotal = unpaidRows.reduce(function(s,o){
+        var d = o.balance_due != null ? parseFloat(o.balance_due) : parseFloat(o.invoice_total);
+        return s + (isNaN(d) ? 0 : d);
+      }, 0);
+      document.getElementById('pay-list').innerHTML =
+        '<div style="background:#fff;border:1.5px solid #e8dfd2;border-radius:14px;overflow:hidden;margin-bottom:12px">'+
+          '<div style="padding:10px 14px;background:#f9f6f1;border-bottom:1px solid #e8dfd2;font-size:12px;font-weight:800;color:#4a2f14">Your bill · '+unpaidRows.length+' invoice'+(unpaidRows.length===1?'':'s')+'</div>'+
+          document.getElementById('pay-list').innerHTML +
+          '<div style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;background:#fff8f0;border-top:1.5px solid #e8dfd2">'+
+            '<div style="font-size:13px;font-weight:800;color:#4a2f14">Total to pay</div>'+
+            '<div style="font-size:18px;font-weight:900;color:#c8382a">₹'+cartTotal.toLocaleString('en-IN',{maximumFractionDigits:2})+'</div>'+
+          '</div>'+
+        '</div>';
       try { renderPayUpiBox(); } catch(e){}
       try { renderPayUBox(); } catch(e){}
     }
