@@ -3048,7 +3048,9 @@ function loadHistory(section){
         if (window._histMode === 'payments') {
           el.innerHTML = payHtml || '<div style="padding:30px;text-align:center;font-size:13px;color:#64748b">No payments yet.</div>';
         } else {
-          el.innerHTML = html || '<div style="padding:30px;text-align:center;font-size:13px;color:#64748b;font-family:monospace">No orders or deliveries yet.</div>';
+          var ordersHtml = html || '';
+          if (payHtml) ordersHtml = payHtml + ordersHtml;
+          el.innerHTML = ordersHtml || '<div style="padding:30px;text-align:center;font-size:13px;color:#64748b;font-family:monospace">No orders or deliveries yet.</div>';
         }
       }).catch(function(err){
         console.error('loadHistory failed', err);
