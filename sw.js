@@ -349,12 +349,15 @@ self.addEventListener('fetch', function(e) {
   if (url.indexOf('onesignal.com') >= 0) return;
 
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { redirect: 'follow' })
       .then(function(res) {
-        var clone = res.clone();
-        caches.open(CACHE).then(function(cache) {
-          cache.put(e.request, clone);
-        });
+        // Do not cache redirects (Vercel cleanUrls). Caching them breaks iframe navigations.
+        if (res && res.ok && res.type !== 'opaqueredirect') {
+          var clone = res.clone();
+          caches.open(CACHE).then(function(cache) {
+            cache.put(e.request, clone).catch(function(){});
+          });
+        }
         return res;
       })
       .catch(function() {
