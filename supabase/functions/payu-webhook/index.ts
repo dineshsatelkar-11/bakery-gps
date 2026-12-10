@@ -249,6 +249,23 @@ type OrderRow = {
   payment_ref?: string | null;
 };
 
+
+function browserRedirect(fields: Record<string, string>, ok: boolean, txnid: string, status: string, mihpayid: string): Response | null {
+  const accept = (fields.accept || "").toLowerCase();
+  const ua = (fields.user_agent || "").toLowerCase();
+  // PayU browser return is form POST; pure API/webhook often has no browser UA or asks for JSON.
+  // Always redirect when surl looks like a page or when key browser fields are present.
+  const origin = "https://bakery-gps.vercel.app";
+  const dest = origin + "/order.html?payu=" + (ok ? "success" : "failure")
+    + "&txnid=" + encodeURIComponent(txnid || "")
+    + "&status=" + encodeURIComponent(status || "")
+    + "&mihpayid=" + encodeURIComponent(mihpayid || "");
+  return new Response(null, {
+    status: 302,
+    headers: { ...corsHeaders, Location: dest },
+  });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { status: 200, headers: corsHeaders });
@@ -399,6 +416,11 @@ Deno.serve(async (req) => {
       );
     } catch (eFail) {
       console.warn("[payu-webhook] payment_attempts failed log", eFail);
+    }
+    const wantsJsonFail = empty(fields.format) === "json";
+    if (!wantsJsonFail && empty(fields.hash)) {
+      const redir = browserRedirect(fields, false, txnid, status, mihpayid);
+      if (redir) return redir;
     }
     return new Response(
       JSON.stringify({
@@ -761,6 +783,13 @@ Deno.serve(async (req) => {
     zohoError = "No Zoho invoice ids on orders (or only challans)";
   }
 
+  // Browser return (PayU form POST to surl) includes hash — redirect user back to the app.
+  // Dashboard server webhook / API calls get JSON (pass format=json to force JSON).
+  const wantsJson = empty(fields.format) === "json";
+  if (!wantsJson && empty(fields.hash)) {
+    const redir = browserRedirect(fields, true, txnid, status, ref);
+    if (redir) return redir;
+  }
   return new Response(
     JSON.stringify({
       ok: true,

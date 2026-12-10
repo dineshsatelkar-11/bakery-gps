@@ -145,8 +145,9 @@ Deno.serve(async (req) => {
     (req.headers.get("origin") || "").replace(/\/$/, "") ||
     "https://bakery-gps.vercel.app";
 
-  const surl = `${origin}/order.html?payu=success`;
-  const furl = `${origin}/order.html?payu=failure`;
+  const webhookBase = "https://lprcdmwlrrukuhqdekah.supabase.co/functions/v1/payu-webhook";
+  const surl = webhookBase;
+  const furl = webhookBase;
 
   // Hash: key|txnid|amount|productinfo|firstname|email|udf1|udf2|udf3|udf4|udf5||||||SALT
   // (exactly 5 empty fields between udf5 and salt → 6 pipes)
