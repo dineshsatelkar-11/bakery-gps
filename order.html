@@ -2755,7 +2755,7 @@ function loadHistory(section){
       // Load only the selected section — fewer API calls and less data.
       var calls = section === 'orders'
         ? [
-            Promise.resolve([]),
+            api({ action:'getCustomerOrders', shop_id: session.shop_id, limit: 30 }),
             api({ action:'getShopDeliveryHistory', shop_id: session.shop_id, days: 60 }),
             api({ action:'getShopOrdersHistory', shop_id: session.shop_id, days: 60 })
           ]
@@ -2862,11 +2862,11 @@ function loadHistory(section){
         }
 
         if (!custOrders.length && !deliveries.length && !shopOrders.length) {
-          if (payHtml) {
-            el.innerHTML = payHtml;
-            return;
+          if (window._histMode === 'payments') {
+            el.innerHTML = payHtml || '<div style="padding:30px;text-align:center;font-size:13px;color:#64748b">No payments yet.</div>';
+          } else {
+            el.innerHTML = '<div style="padding:30px;text-align:center;font-size:13px;color:#64748b">No orders or deliveries yet.</div>';
           }
-          el.innerHTML = '<div style="padding:30px;text-align:center;font-size:13px;color:#64748b;font-family:monospace">No orders or deliveries yet.</div>';
           return;
         }
 
