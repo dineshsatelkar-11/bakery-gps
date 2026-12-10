@@ -326,17 +326,120 @@ Deno.serve(async (req) => {
   }
 
   const status = empty(fields.status).toLowerCase();
-  const txnid = empty(fields.txnid);
+  const unmapped = empty(fields.unmappedstatus).toLowerCase();
+  const action = empty(fields.action).toLowerCase();
+  const txnid = empty(fields.txnid) || empty(fields.merchantTxnId);
   const mihpayid = empty(fields.mihpayid) || empty(fields.payuMoneyId);
-  const amountStr = empty(fields.amount);
+  const amountStr = empty(fields.amount) || empty(fields.amt);
   const amountNum = Number(amountStr);
-  const mode = empty(fields.mode) || "payu";
+  const mode = empty(fields.mode) || empty(fields.refund_mode) || "payu";
   const shopId = empty(fields.udf1);
   const invoiceIdsRaw = empty(fields.udf2);
   const loginUser = empty(fields.udf3);
   const invoiceIds = invoiceIdsRaw
     ? invoiceIdsRaw.split(/[, ]+/).map((s) => s.trim()).filter(Boolean)
     : [];
+
+  const sb = createClient(supabaseUrl, serviceKey);
+
+  // Refund / dispute webhooks are JSON and do not use the payment reverse hash.
+  // PayU: action=refund, merchantTxnId, mihpayid, amt, status, token.
+  const isRefundEvent = action === "refund" ||
+    (!!empty(fields.merchantTxnId) && !!empty(fields.token) && !!empty(fields.amt) && !empty(fields.productinfo));
+  const isDisputeEvent = action === "dispute" || unmapped === "dispute" ||
+    empty(fields.event_type).toLowerCase() === "dispute";
+
+  if (isRefundEvent || isDisputeEvent) {
+    const sentKey = empty(fields.key);
+    if (sentKey && sentKey !== key) {
+      return new Response(JSON.stringify({ ok: false, error: "key mismatch" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const nowEv = new Date().toISOString();
+    const refundOk = status === "success";
+    const attemptStatus = isDisputeEvent ? "dispute" : (refundOk ? "refunded" : "refund_failed");
+    const note = isDisputeEvent
+      ? ("Dispute " + (empty(fields.remark) || status || "raised")).slice(0, 240)
+      : ("Refund " + (refundOk ? "success" : "failed") + " " + (empty(fields.remark) || empty(fields.token) || "")).slice(0, 240);
+
+    try {
+      await sb.from("payment_attempts").upsert(
+        {
+          txnid: txnid || ("refund-" + (mihpayid || Date.now())),
+          gateway: "payu",
+          status: attemptStatus,
+          amount: Number.isFinite(amountNum) ? amountNum : null,
+          mihpayid: mihpayid || null,
+          payu_status: status || action || null,
+          error_message: note,
+          payment_mode: mode || null,
+          completed_at: nowEv,
+          updated_at: nowEv,
+        },
+        { onConflict: "txnid" },
+      );
+    } catch (eAtt) {
+      console.warn("[payu-webhook] refund attempt log", eAtt);
+    }
+
+    let reversed = 0;
+    if (isRefundEvent && refundOk && mihpayid) {
+      const { data: paidRows } = await sb
+        .from("customer_orders")
+        .select("id, shop_id, shop_name, invoice_total, payment_status, payment_ref")
+        .eq("payment_ref", mihpayid);
+      const rows = Array.isArray(paidRows) ? paidRows : [];
+      for (const row of rows) {
+        const total = Number(row.invoice_total || 0);
+        const { error: revErr } = await sb.from("customer_orders").update({
+          payment_status: "unpaid",
+          balance_due: Number.isFinite(total) ? total : 0,
+          paid_amount: 0,
+          payment_mode: null,
+          payment_ref: null,
+          paid_at: null,
+          paid_by: null,
+          zoho_invoice_status: "sent",
+          updated_at: nowEv,
+        }).eq("id", row.id);
+        if (!revErr) reversed++;
+      }
+    }
+
+    try {
+      const title = isDisputeEvent ? "PayU dispute" : (refundOk ? "PayU refund" : "PayU refund failed");
+      const body = title + " · " + (txnid || mihpayid || "payment") +
+        " · ₹" + (Number.isFinite(amountNum) ? amountNum.toFixed(2) : "—") +
+        (reversed ? (" · " + reversed + " invoice(s) reopened") : "");
+      await sb.from("payment_requests").insert({
+        shop_id: null,
+        shop_name: title,
+        order_ids: [],
+        amount: Number.isFinite(amountNum) ? amountNum : null,
+        status: "pending",
+        customer_note: body,
+        payment_ref: mihpayid || txnid || null,
+        requested_at: nowEv,
+        requested_by: "payu-webhook",
+      });
+    } catch (eN) {
+      console.warn("[payu-webhook] refund notify", eN);
+    }
+
+    return new Response(JSON.stringify({
+      ok: true,
+      event: isDisputeEvent ? "dispute" : "refund",
+      status,
+      txnid,
+      mihpayid,
+      reversed,
+    }), {
+      status: 200,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
 
   const hashOk = await verifyReverseHash(fields, salt, key);
   if (!hashOk) {
@@ -380,9 +483,9 @@ Deno.serve(async (req) => {
   }
 
   const isSuccess =
-    status === "success" || status === "captured";
-
-  const sb = createClient(supabaseUrl, serviceKey);
+    status === "success" || status === "captured" || unmapped === "captured";
+  const isPending =
+    status === "pending" || unmapped === "pending" || unmapped === "auth";
 
   // Always 200 for PayU after hash OK on non-success (ack, do not mark paid)
   if (!isSuccess) {
@@ -392,13 +495,15 @@ Deno.serve(async (req) => {
         empty(fields.error_Message) ||
         empty(fields.error) ||
         empty(fields.field9) ||
+        unmapped ||
         status ||
         "not success";
+      const attemptStatus = isPending ? "started" : "failed";
       await sb.from("payment_attempts").upsert(
         {
           txnid: txnid || `unknown-${Date.now()}`,
           gateway: "payu",
-          status: "failed",
+          status: attemptStatus,
           shop_id: shopId || null,
           login_username: loginUser || null,
           amount: Number.isFinite(amountNum) ? amountNum : null,
@@ -406,7 +511,7 @@ Deno.serve(async (req) => {
             ? invoiceIds.map((id) => Number(id)).filter((n) => Number.isFinite(n))
             : null,
           mihpayid: mihpayid || null,
-          payu_status: status || null,
+          payu_status: (unmapped ? status + "/" + unmapped : status) || null,
           error_message: String(errMsg).slice(0, 500),
           payment_mode: mode || null,
           completed_at: nowFail,
