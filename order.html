@@ -2795,8 +2795,9 @@ function loadHistory(section){
           if (o.date) orderByDate[o.date] = o;
         });
 
-        // Recent payments grouped by transaction (parent = amount paid; children = invoices)
+        // Recent payments only on the Payments section (Orders shows orders/deliveries only).
         var payHtml = '';
+        var showPayments = window._histMode === 'payments';
         function _custPayTxnKey(o) {
           var zpid = String(o.zoho_payment_id || '').trim();
           if (zpid) return 'z:' + zpid;
@@ -2832,7 +2833,7 @@ function loadHistory(section){
         var payGroups = Object.keys(payMap).map(function(k){ return payMap[k]; }).sort(function(a,b){
           return String(b.paid_at||'').localeCompare(String(a.paid_at||''));
         }).slice(0, 12);
-        if (payGroups.length) {
+        if (showPayments && payGroups.length) {
           payHtml += '<div style="font-size:12px;font-weight:800;color:#1e293b;margin:4px 0 8px">Recent payments</div>';
           payGroups.forEach(function(g){
             var allPaid = g.rows.every(function(o){ return String(o.payment_status||'').toLowerCase()==='paid'; });
@@ -2877,7 +2878,6 @@ function loadHistory(section){
               pBtn+
             '</div>';
           });
-          payHtml += '<div style="font-size:12px;font-weight:800;color:#1e293b;margin:16px 0 8px">Orders & deliveries</div>';
         }
 
         if (!custOrders.length && !deliveries.length && !shopOrders.length) {
@@ -3067,9 +3067,7 @@ function loadHistory(section){
         if (window._histMode === 'payments') {
           el.innerHTML = payHtml || '<div style="padding:30px;text-align:center;font-size:13px;color:#64748b">No payments yet.</div>';
         } else {
-          var ordersHtml = html || '';
-          if (payHtml) ordersHtml = payHtml + ordersHtml;
-          el.innerHTML = ordersHtml || '<div style="padding:30px;text-align:center;font-size:13px;color:#64748b;font-family:monospace">No orders or deliveries yet.</div>';
+          el.innerHTML = html || '<div style="padding:30px;text-align:center;font-size:13px;color:#64748b;font-family:monospace">No orders or deliveries yet.</div>';
         }
       }).catch(function(err){
         console.error('loadHistory failed', err);
