@@ -6499,7 +6499,7 @@ function payDeskLoadBlockSettings() {
       window.payQueueDeleteHistory = payQueueDeleteHistory;
 
       window.payShowTab = function(tab) {
-        ['pay-challan','pay-draft','pay-open','pay-requests','pay-paid','pay-blocked','pay-link','pay-zoho-list','pay-queue'].forEach(function(t){
+        ['pay-challan','pay-draft','pay-open','pay-requests','pay-paid','pay-blocked','pay-link','pay-zoho-list','pay-queue','pay-txns'].forEach(function(t){
           var pg = document.getElementById('pg-' + t);
           if (pg) pg.classList.toggle('active', t === tab);
         });
@@ -6513,6 +6513,8 @@ function payDeskLoadBlockSettings() {
           /* link tool is on-demand — no bulk load */
         } else if (tab === 'pay-queue') {
           try { payQueueLoad(); } catch (eQ) {}
+        } else if (tab === 'pay-txns') {
+          try { if (typeof window._payuShowTxnTab === 'function') window._payuShowTxnTab(); } catch (eT) {}
         } else if (tab === 'pay-zoho-list') {
           try { zohoListFillShops(); } catch (e) {}
         } else {

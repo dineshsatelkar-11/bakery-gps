@@ -319,21 +319,42 @@
     };
 
     window._payuAllTxns = [];
+    function fetchTxns(attempt) {
+      var url = CONFIG.SUPABASE_URL + '/rest/v1/payment_attempts?select=id,txnid,status,amount,shop_id,shop_name,login_username,order_ids,invoice_numbers,mihpayid,payu_status,error_message,payment_mode,started_at,completed_at&order=started_at.desc&limit=100';
+      return fetch(url, {
+        headers: {
+          apikey: CONFIG.SUPABASE_ANON_KEY,
+          Authorization: 'Bearer ' + CONFIG.SUPABASE_ANON_KEY,
+          Accept: 'application/json'
+        }
+      }).then(function (r) {
+        return r.text().then(function (txt) {
+          var data = null;
+          try { data = txt ? JSON.parse(txt) : []; } catch (e) { data = null; }
+          if (!r.ok) {
+            var msg = (data && (data.message || data.error || data.hint)) || ('HTTP ' + r.status);
+            var err = new Error(msg);
+            err.status = r.status;
+            throw err;
+          }
+          return Array.isArray(data) ? data : [];
+        });
+      }).catch(function (e) {
+        if (attempt < 2) return new Promise(function (res) { setTimeout(res, 600); }).then(function () { return fetchTxns(attempt + 1); });
+        throw e;
+      });
+    }
     window._payuLoadTxns = function () {
       var listEl = document.getElementById('payu-txn-list');
       if (!listEl || typeof CONFIG === 'undefined') return;
       listEl.innerHTML = '<div style="text-align:center;padding:16px;color:#8a7a6a;font-size:12px">Loading…</div>';
-      var url = CONFIG.SUPABASE_URL + '/rest/v1/payment_attempts?select=*&order=started_at.desc&limit=100';
-      fetch(url, {
-        headers: {
-          apikey: CONFIG.SUPABASE_ANON_KEY,
-          Authorization: 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
-        }
-      }).then(function (r) { return r.ok ? r.json() : []; }).then(function (rows) {
+      fetchTxns(1).then(function (rows) {
         window._payuAllTxns = Array.isArray(rows) ? rows : [];
         window._payuRenderTxns();
       }).catch(function (e) {
-        listEl.innerHTML = '<div style="color:#c8382a;font-size:12px;padding:12px">Failed to load: ' + esc(e && e.message ? e.message : e) + '</div>';
+        var msg = e && e.message ? e.message : String(e);
+        listEl.innerHTML = '<div style="color:#c8382a;font-size:12px;padding:12px;line-height:1.45">Could not load transactions.<br>' +
+          esc(msg) + '<br><button type="button" class="btn-sm btn-grey" style="margin-top:8px;padding:8px 12px" onclick="window._payuLoadTxns()">↻ Retry</button></div>';
       });
     };
 
