@@ -2393,6 +2393,49 @@ function normalizeProducts(list) {
           });
       }
 
+            case 'enqueueZohoSend': {
+        var oid = b.order_id != null ? Number(b.order_id) : null;
+        if (!oid) return Promise.resolve({ ok: false, error: 'Missing order_id' });
+        return fetch(BASE + '/zoho_send_jobs?order_id=eq.' + oid + '&status=in.(pending,failed,processing)&select=id&limit=1', { headers: hdrs() })
+          .then(function(r){ return r.ok ? r.json() : []; })
+          .then(function(rows){
+            if (Array.isArray(rows) && rows.length) {
+              return sbPatch('zoho_send_jobs', { id: rows[0].id }, {
+                last_error: b.last_error || null,
+                action: b.action || 'create',
+                shop_name: b.shop_name || null,
+                updated_at: new Date().toISOString(),
+                status: 'pending'
+              }).then(function(){ return { ok: true, id: rows[0].id, existing: true }; });
+            }
+            return sbPost('zoho_send_jobs', {
+              order_id: oid,
+              shop_name: b.shop_name || null,
+              action: b.action || 'create',
+              status: 'pending',
+              last_error: b.last_error || null,
+              attempts: 0
+            }).then(function(res){ return { ok: true, id: res && res.id }; });
+          }).catch(function(e){ return { ok: false, error: String(e && e.message || e) }; });
+      }
+
+      case 'getZohoSendJobs': {
+        var zUrl = BASE + '/zoho_send_jobs?select=*&order=created_at.desc&limit=' + encodeURIComponent(String(b.limit || 40));
+        if (b.status && b.status !== 'all') zUrl += '&status=eq.' + encodeURIComponent(String(b.status));
+        return fetch(zUrl, { headers: hdrs() }).then(function(r){ return r.ok ? r.json() : []; }).catch(function(){ return []; });
+      }
+
+      case 'markZohoSend': {
+        if (!b.id) return Promise.resolve({ ok: false, error: 'Missing id' });
+        return sbPatch('zoho_send_jobs', { id: b.id }, {
+          status: b.status || 'done',
+          last_error: b.last_error || null,
+          attempts: b.attempts,
+          updated_at: new Date().toISOString(),
+          finished_at: (b.status === 'done') ? new Date().toISOString() : null
+        }).then(function(){ return { ok: true }; });
+      }
+
             // ── ZOHO BOOKS (TESTING MODE) ─────────────────────────────────────────────
       case 'zohoSyncCustomer':
         console.log('[ZOHO TESTING] Sync customer →', { customer_id: b.customer_id, name: b.name });

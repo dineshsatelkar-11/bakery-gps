@@ -1702,6 +1702,19 @@
         </div>
         <div id="orderPlaceQueueList" style="margin-top:8px;font-size:12px;color:#8a7a6a">Open Orders to load…</div>
     </div>
+    <div class="card" id="zohoSendQueue" style="margin-bottom:10px;padding:12px;border:1.5px solid #f0b0b0;background:#fff8f8">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+                <div style="font-size:13px;font-weight:900;color:#c8382a">Zoho send queue</div>
+                <div style="font-size:11px;color:#8a7a6a">Send to Zoho failed (Access Denied). Retry one-by-one.</div>
+            </div>
+            <div style="display:flex;gap:6px">
+                <button type="button" class="btn-sm btn-grey" onclick="loadZohoSendQueue()">↻ Refresh</button>
+                <button type="button" class="btn-sm" style="background:#0f766e;color:#fff" onclick="retryZohoSendQueue()">Retry next</button>
+            </div>
+        </div>
+        <div id="zohoSendQueueList" style="margin-top:8px;font-size:12px;color:#8a7a6a">Open Orders to load…</div>
+    </div>
     <!-- Pending orders alert banner -->
     <div id="pendingOrdersBanner" style="display:none;background:#fff8e1;border:1.5px solid #ffe082;border-radius:12px;padding:11px 14px;margin-bottom:10px;font-size:13px;font-weight:800;color:#7a4800;text-align:center;cursor:pointer" onclick="setCoStatusFilter('pending')">
         ⏳ <span id="pendingOrdersCount">0</span> order(s) waiting for your approval — tap to view
@@ -5947,6 +5960,48 @@ if(tbQueue) tbQueue.textContent = '⚠️ Queue ('+data.length+')';
     window.loadOrderPlaceQueue = loadOrderPlaceQueue;
     window.retryOrderJob = retryOrderJob;
     window.retryAllOrderJobs = retryAllOrderJobs;
+</script>
+<script>
+    function loadZohoSendQueue(){
+      var el = document.getElementById('zohoSendQueueList');
+      if (!el || typeof api !== 'function') return;
+      el.textContent = 'Loading…';
+      api({ action: 'getZohoSendJobs', status: 'all', limit: 30 }).then(function(rows){
+        rows = Array.isArray(rows) ? rows : [];
+        var open = rows.filter(function(r){ return r.status === 'pending' || r.status === 'failed'; });
+        if (!open.length) { el.innerHTML = '<div style="color:#1a5a38;font-weight:700">No failed Zoho sends.</div>'; return; }
+        el.innerHTML = open.map(function(r){
+          return '<div style="border:1px solid #f0b0b0;border-radius:10px;padding:8px 10px;margin-top:6px;background:#fff">' +
+            '<div style="display:flex;justify-content:space-between"><b>' + (r.shop_name || ('Order #' + r.order_id)) + '</b>' +
+            '<span style="color:#c8382a;font-weight:800">' + r.status + '</span></div>' +
+            '<div style="font-size:11px;color:#8a7a6a">Order ' + r.order_id + ' · ' + (r.action || 'create') + ' · tries ' + (r.attempts || 0) + '</div>' +
+            (r.last_error ? '<div style="font-size:11px;color:#c8382a;margin-top:4px">' + String(r.last_error).slice(0, 160) + '</div>' : '') +
+          '</div>';
+        }).join('');
+      }).catch(function(){
+        el.textContent = 'Queue not ready — run supabase/zoho-send-jobs-setup.sql';
+      });
+    }
+    function retryZohoSendQueue(){
+      api({ action: 'getZohoSendJobs', status: 'all', limit: 20 }).then(function(rows){
+        rows = (Array.isArray(rows) ? rows : []).filter(function(r){ return r.status === 'pending' || r.status === 'failed'; });
+        if (!rows.length) { loadZohoSendQueue(); return; }
+        var job = rows[0];
+        var order = (typeof allCustOrders !== 'undefined' && allCustOrders) ? allCustOrders.find(function(o){ return String(o.id) === String(job.order_id); }) : null;
+        if (!order) { alert('Open Shop orders first so order ' + job.order_id + ' is loaded, then Retry.'); return; }
+        var p = job.action === 'update' && order.zoho_invoice_id
+          ? zohoUpdateInvoiceReal(order.zoho_invoice_id, order)
+          : zohoCreateInvoiceReal(order);
+        p.then(function(inv){
+          return apiPost({ action: 'markZohoSend', id: job.id, status: 'done', attempts: (job.attempts||0)+1 }).then(function(){ return inv; });
+        }).catch(function(e){
+          var em = (e && e.message) ? e.message : String(e);
+          return apiPost({ action: 'markZohoSend', id: job.id, status: 'failed', attempts: (job.attempts||0)+1, last_error: em });
+        }).then(function(){ loadZohoSendQueue(); try { loadCustOrders(); } catch(e2){} });
+      });
+    }
+    window.loadZohoSendQueue = loadZohoSendQueue;
+    window.retryZohoSendQueue = retryZohoSendQueue;
 </script>
 </body></html>');
       win.document.close();
@@ -11103,6 +11158,7 @@ onStaffRoleChange();
 
     function loadCustOrders(){
       try { loadOrderPlaceQueue(); } catch(eQ){}
+      try { loadZohoSendQueue(); } catch(eZ){}
       var date   = document.getElementById('co-date').value;
       var status = document.getElementById('co-status').value || '';
       _coStatusFilter = status;
@@ -15830,10 +15886,21 @@ function confirmZohoInvPreviewSend(){
     }, 1800);
   }).catch(function(err){
     var em = (err && err.message) ? err.message : String(err||'unknown');
+    var isDenied = /access denied|rate limit|too many|429|401/i.test(em);
+    if (isDenied && order && order.id) {
+      apiPost({
+        action: 'enqueueZohoSend',
+        order_id: order.id,
+        shop_name: order.shop_name || '',
+        action: existingId ? 'update' : 'create',
+        last_error: em
+      }).then(function(){ try { loadZohoSendQueue(); } catch(eQ){} }).catch(function(){});
+    }
     if(msg){
       msg.className='msg er';
-      msg.textContent = '❌ Zoho failed: '+ em
-        + ' — Order stays approved in app only.';
+      msg.textContent = isDenied
+        ? 'Zoho Access Denied — saved in Zoho send queue. Retry from Orders tab.'
+        : ('❌ Zoho failed: '+ em + ' — Order stays approved in app only.');
     }
     if(btn){ btn.disabled=false; btn.textContent = existingId ? '✏️ Retry update' : '✅ Retry send'; }
     try {
