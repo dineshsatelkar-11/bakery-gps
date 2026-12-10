@@ -238,7 +238,7 @@
       });
     };
 
-    function showTxnTab() {
+    window._payuShowTxnTab = showTxnTab = function () {
       document.querySelectorAll('#paySubtabs button').forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-tab') === 'pay-txns');
       });
@@ -253,6 +253,14 @@
   function boot() {
     if (document.getElementById('paySubtabs')) injectAdmin();
     if (document.getElementById('payuBox') || document.getElementById('payRequestBtn')) hookCustomer();
+    try {
+      var q = new URLSearchParams(location.search || '');
+      if (q.get('tab') === 'pay-txns') {
+        setTimeout(function () {
+          try { if (typeof window._payuShowTxnTab === 'function') window._payuShowTxnTab(); } catch (e) {}
+        }, 80);
+      }
+    } catch (eQ) {}
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
