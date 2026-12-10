@@ -328,6 +328,31 @@ Deno.serve(async (req) => {
       mihpayid,
       status,
     });
+    // Still record attempt as failed when we have a txnid (hash fail = not trusted success)
+    try {
+      if (txnid && supabaseUrl && serviceKey) {
+        const sbBad = createClient(supabaseUrl, serviceKey);
+        const nowBad = new Date().toISOString();
+        await sbBad.from("payment_attempts").upsert(
+          {
+            txnid,
+            gateway: "payu",
+            status: "failed",
+            shop_id: shopId || null,
+            login_username: loginUser || null,
+            amount: Number.isFinite(amountNum) ? amountNum : null,
+            mihpayid: mihpayid || null,
+            payu_status: status || "hash_fail",
+            error_message: "Invalid reverse hash",
+            completed_at: nowBad,
+            updated_at: nowBad,
+          },
+          { onConflict: "txnid" },
+        );
+      }
+    } catch (eHashLog) {
+      console.warn("[payu-webhook] payment_attempts hash-fail log", eHashLog);
+    }
     return new Response(
       JSON.stringify({ ok: false, error: "Invalid hash", txnid, mihpayid }),
       {
@@ -340,8 +365,41 @@ Deno.serve(async (req) => {
   const isSuccess =
     status === "success" || status === "captured";
 
+  const sb = createClient(supabaseUrl, serviceKey);
+
   // Always 200 for PayU after hash OK on non-success (ack, do not mark paid)
   if (!isSuccess) {
+    try {
+      const nowFail = new Date().toISOString();
+      const errMsg =
+        empty(fields.error_Message) ||
+        empty(fields.error) ||
+        empty(fields.field9) ||
+        status ||
+        "not success";
+      await sb.from("payment_attempts").upsert(
+        {
+          txnid: txnid || `unknown-${Date.now()}`,
+          gateway: "payu",
+          status: "failed",
+          shop_id: shopId || null,
+          login_username: loginUser || null,
+          amount: Number.isFinite(amountNum) ? amountNum : null,
+          order_ids: invoiceIds.length
+            ? invoiceIds.map((id) => Number(id)).filter((n) => Number.isFinite(n))
+            : null,
+          mihpayid: mihpayid || null,
+          payu_status: status || null,
+          error_message: String(errMsg).slice(0, 500),
+          payment_mode: mode || null,
+          completed_at: nowFail,
+          updated_at: nowFail,
+        },
+        { onConflict: "txnid" },
+      );
+    } catch (eFail) {
+      console.warn("[payu-webhook] payment_attempts failed log", eFail);
+    }
     return new Response(
       JSON.stringify({
         ok: true,
@@ -357,8 +415,6 @@ Deno.serve(async (req) => {
       },
     );
   }
-
-  const sb = createClient(supabaseUrl, serviceKey);
 
   // ── Load target orders ───────────────────────────────────────────────
   let query = sb
@@ -420,6 +476,25 @@ Deno.serve(async (req) => {
       String(r.payment_ref || "") === mihpayid,
   );
   if (already.length === list.length) {
+    try {
+      const nowIdem = new Date().toISOString();
+      await sb.from("payment_attempts").upsert(
+        {
+          txnid: txnid || mihpayid,
+          gateway: "payu",
+          status: "success",
+          shop_id: String(list[0].shop_id || shopId || "") || null,
+          shop_name: list[0].shop_name || null,
+          login_username: loginUser || null,
+          amount: Number.isFinite(amountNum) ? amountNum : null,
+          mihpayid: mihpayid || null,
+          payu_status: status || "success",
+          completed_at: nowIdem,
+          updated_at: nowIdem,
+        },
+        { onConflict: "txnid" },
+      );
+    } catch (_) { /* ignore */ }
     return new Response(
       JSON.stringify({
         ok: true,
@@ -489,7 +564,7 @@ Deno.serve(async (req) => {
     }
   }
 
-  // Audit: payment_requests row (approved)
+  // Mark payment attempt success (for try-count / admin visibility)
   const invNums = list
     .map((r) => r.zoho_invoice_number)
     .filter(Boolean)
@@ -497,6 +572,32 @@ Deno.serve(async (req) => {
   const numericIds = ids
     .map((id) => Number(id))
     .filter((n) => Number.isFinite(n));
+  try {
+    await sb.from("payment_attempts").upsert(
+      {
+        txnid: txnid || ref || `payu-${Date.now()}`,
+        gateway: "payu",
+        status: "success",
+        shop_id: String(list[0].shop_id || shopId || "") || null,
+        shop_name: list[0].shop_name || null,
+        login_username: loginUser || null,
+        amount: Number.isFinite(amountNum) ? amountNum : null,
+        order_ids: numericIds.length ? numericIds : null,
+        invoice_numbers: invNums || null,
+        mihpayid: mihpayid || null,
+        payu_status: status || "success",
+        payment_mode: mode || null,
+        error_message: null,
+        completed_at: now,
+        updated_at: now,
+      },
+      { onConflict: "txnid" },
+    );
+  } catch (eOk) {
+    console.warn("[payu-webhook] payment_attempts success log", eOk);
+  }
+
+  // Audit: payment_requests row (approved)
   try {
     await sb.from("payment_requests").insert({
       shop_id: String(list[0].shop_id || shopId || "") || null,

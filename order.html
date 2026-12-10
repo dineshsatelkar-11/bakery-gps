@@ -641,8 +641,11 @@
                 <div style="font-size:13px;font-weight:800;color:#1e293b">Payments</div>
                 <button type="button" id="payRefreshBtn" onclick="refreshPayTab()" style="flex-shrink:0;padding:8px 12px;border-radius:10px;border:1.5px solid #e2e8f0;background:#fff;color:#1e293b;font-weight:800;font-size:12px;cursor:pointer;font-family:-apple-system,sans-serif">↻ Refresh</button>
             </div>
-            <div style="font-size:11px;color:#64748b;line-height:1.45;margin-bottom:10px">
+            <div id="payHelpUpi" style="font-size:11px;color:#64748b;line-height:1.45;margin-bottom:10px">
                 Scan the <b>QR</b> or use <b>Copy UPI ID</b> / <b>Download QR</b>. Pay in your UPI app, then <b>send request</b> with screenshot. Admin confirms from the bank (usually within <b>~24 working hours</b>).
+            </div>
+            <div id="payHelpPayU" style="display:none;font-size:11px;color:#64748b;line-height:1.45;margin-bottom:10px">
+                Pay securely with <b>PayU</b> (UPI / cards / net banking). Payment is confirmed automatically — <b>no screenshot</b> and no “send request” needed.
             </div>
             <div id="pay-total-card" style="background:#fff;border:1.5px solid #e2e8f0;border-radius:12px;padding:14px;margin-bottom:12px;text-align:center">
                 <div style="font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase">Total due (draft + unpaid + challan)</div>
@@ -669,7 +672,7 @@
             <!-- PayU Hosted Checkout — server gate + CONFIG.PAYU_OPEN / PAYU_MODE -->
             <div id="payuBox" style="display:none;background:#fff;border:1.5px solid #c7d2fe;border-radius:14px;padding:14px;margin-bottom:12px;text-align:center">
                 <div style="font-size:12px;font-weight:800;color:#3730a3;margin-bottom:6px">Pay with PayU <span id="payuModeBadge" style="background:#e0e7ff;color:#3730a3;border-radius:6px;padding:2px 8px;font-size:10px">SECURE</span></div>
-                <div style="font-size:11px;color:#64748b;line-height:1.45;margin-bottom:10px">Secure checkout (UPI / Cards / NetBanking). Demo account only.</div>
+                <div style="font-size:11px;color:#64748b;line-height:1.45;margin-bottom:10px">Secure checkout (UPI / Cards / NetBanking). Confirmed by webhook — no screenshot required.</div>
                 <div id="payuAmtLbl" style="font-size:18px;font-weight:800;font-family:monospace;color:#c8382a;margin-bottom:10px">₹0</div>
                 <button type="button" id="payuPayBtn" onclick="startPayUPayment()" style="width:100%;padding:14px;border:none;border-radius:12px;background:#4f46e5;color:#fff;font-weight:800;font-size:15px;cursor:pointer">🔒 Pay securely with PayU</button>
                 <div id="payuMsg" style="display:none;margin-top:10px;font-size:12px;font-weight:700;line-height:1.4"></div>
@@ -1244,7 +1247,9 @@
             }
             applySharedPayToUi();
             window._sharePullInFlight = null;
-            if (window._shareIdbLastError) {
+            if (typeof _canUsePayU === 'function' && _canUsePayU()) {
+              // PayU users: no screenshot path — ignore share-to-app prompts
+            } else if (window._shareIdbLastError) {
               try {
                 if (typeof _payMsg === 'function') {
                   _payMsg('Share received but image missing (' + window._shareIdbLastError + '). Add screenshot manually.', false);
@@ -4469,6 +4474,11 @@ if(t==='payments' && !_customerPayEnabled){ t = 'order'; }
     function renderPayUpiBox(){
       var box = document.getElementById('payUpiBox');
       if(!box) return;
+      // PayU accounts: hide manual UPI + screenshot path (webhook confirms)
+      if (typeof _canUsePayU === 'function' && _canUsePayU()) {
+        box.style.display = 'none';
+        return;
+      }
       if (box.getAttribute('data-hidden-for-proof') === '1') {
         box.style.display = 'none';
         return;
@@ -4740,16 +4750,29 @@ function _payUnpaidTotal(){
           splitEl.innerHTML = '';
         }
       }
+      var payuOnly = (typeof _canUsePayU === 'function' && _canUsePayU());
+      try {
+        var helpUpi = document.getElementById('payHelpUpi');
+        var helpPayU = document.getElementById('payHelpPayU');
+        if (helpUpi) helpUpi.style.display = payuOnly ? 'none' : 'block';
+        if (helpPayU) helpPayU.style.display = payuOnly ? 'block' : 'none';
+      } catch (eHelp) {}
       if(btn){
-        btn.disabled = total <= 0;
-        btn.style.opacity = total > 0 ? '1' : '0.5';
-        btn.textContent = total > 0
-          ? ('💰 Request payment for ₹' + total.toLocaleString('en-IN', {maximumFractionDigits:0}))
-          : '✓ All clear — no overdue amount';
+        if (payuOnly) {
+          // PayU webhook marks paid — no screenshot / send-request path
+          btn.style.display = 'none';
+        } else {
+          btn.style.display = '';
+          btn.disabled = total <= 0;
+          btn.style.opacity = total > 0 ? '1' : '0.5';
+          btn.textContent = total > 0
+            ? ('💰 Request payment for ₹' + total.toLocaleString('en-IN', {maximumFractionDigits:0}))
+            : '✓ All clear — no overdue amount';
+        }
       }
       // any request already pending on still-unpaid invoices?
       var pendingReq = unpaid.some(function(o){ return !!o.customer_claimed_paid && (parseFloat(o.balance_due!=null?o.balance_due:o.invoice_total)||0) > 0.009; });
-      if(btn && pendingReq && total > 0){
+      if(btn && !payuOnly && pendingReq && total > 0){
         btn.textContent = '📨 Request sent — waiting for admin (usually 24 working hrs)';
         btn.style.background = '#1565c0';
       }
@@ -4757,7 +4780,7 @@ function _payUnpaidTotal(){
         var hasAttached = unpaid.some(function(o){ return !!(o.payment_proof_url || o.payment_proof_file_id); });
         var upiBox2 = document.getElementById('payUpiBox');
         if (upiBox2) {
-          if (hasAttached || pendingReq) {
+          if (payuOnly || hasAttached || pendingReq) {
             upiBox2.style.display = 'none';
             upiBox2.setAttribute('data-hidden-for-proof', '1');
           } else {
@@ -4765,7 +4788,7 @@ function _payUnpaidTotal(){
           }
         }
       } catch (eHide) {}
-      if(btn && total <= 0){
+      if(btn && !payuOnly && total <= 0){
         btn.style.background = '#2d7a4f';
         try { if(typeof _payPollStop === 'function') _payPollStop(true); } catch(e) {}
         try { if(typeof _payPollUi === 'function') _payPollUi(false); } catch(e) {}
@@ -5165,6 +5188,10 @@ function _payUnpaidTotal(){
       } catch (e) {}
     }
     function openPayRequestSheet(){
+      if (typeof _canUsePayU === 'function' && _canUsePayU()) {
+        _payMsg('Pay with PayU above — no screenshot needed. Payment confirms automatically.', true);
+        return;
+      }
       var unpaid = _payUnpaidList();
       var total = _payUnpaidTotal();
       if(total <= 0 || !unpaid.length){

@@ -177,7 +177,36 @@ Deno.serve(async (req) => {
 
   const hash = await sha512(hashString);
 
-  // Optional: log intent in a simple table later; for now just return form
+  // Log attempt as "started" so we can count tries even if user abandons PayU
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    if (supabaseUrl && serviceKey) {
+      const sb = createClient(supabaseUrl, serviceKey);
+      const orderIdNums = invoiceIds
+        ? invoiceIds.split(/[, ]+/).map((s) => Number(s.trim())).filter((n) => Number.isFinite(n))
+        : [];
+      await sb.from("payment_attempts").upsert(
+        {
+          txnid,
+          gateway: "payu",
+          status: "started",
+          shop_id: shopId || null,
+          shop_name: String(body.shop_name || firstname || "").slice(0, 120) || null,
+          login_username: loginUsername || null,
+          amount: amountNum,
+          order_ids: orderIdNums.length ? orderIdNums : null,
+          origin: origin || null,
+          started_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "txnid" },
+      );
+    }
+  } catch (eLog) {
+    console.warn("[payu-create-payment] payment_attempts insert failed", eLog);
+  }
+
   const form = {
     key,
     txnid,
