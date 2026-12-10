@@ -5049,14 +5049,8 @@ function _payUnpaidTotal(){
           setTimeout(function(){
             try { if (typeof showTab === 'function') showTab('payments'); } catch(e){}
             if (isSuccess) {
-              var okMsg = '✅ PayU payment SUCCESS';
-              if (amount) okMsg += ' · ₹' + amount;
-              if (txnid) okMsg += ' · txn ' + txnid;
-              if (mihpayid) okMsg += ' · id ' + mihpayid;
-              if (extra.dbPaid) okMsg += ' · invoices marked paid in app';
-              if (extra.zoho_payment_id) okMsg += ' · Zoho payment ' + extra.zoho_payment_id;
-              else if (extra.zoho_error) okMsg += ' · Zoho: ' + extra.zoho_error;
-              else if (extra.webhookSkipped) okMsg += ' · waiting for server webhook to save';
+              var amtBit = amount ? (' ₹' + amount) : '';
+              var okMsg = '✅ Payment successful' + amtBit + '. Thank you.';
               _payuShowMsg(okMsg, true);
               try {
                 sessionStorage.setItem('payuLastAttempt', JSON.stringify({
@@ -5070,8 +5064,7 @@ function _payUnpaidTotal(){
                 }));
               } catch (e2) {}
             } else {
-              var failMsg = '❌ PayU payment NOT completed.';
-              if (status) failMsg += ' Status: ' + status + '.';
+              var failMsg = '❌ Payment was not completed. Please try again.';
               if (errorMsg) failMsg += ' ' + errorMsg;
               _payuShowMsg(failMsg, false);
             }
