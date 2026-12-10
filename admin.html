@@ -12991,6 +12991,29 @@ onStaffRoleChange();
         }
         _lastPayReqCount = count;
       }).catch(function(){});
+
+      // PayU success — same style alert (approved rows from webhook, not pending claims)
+      call({
+        action: 'getPaymentRequests',
+        status: 'approved',
+        select: 'id,shop_name,amount,requested_by,requested_at',
+        limit: 15
+      }).then(function(data){
+        var rows = (Array.isArray(data) ? data : []).filter(function(r){
+          return String(r.requested_by || '') === 'payu-webhook';
+        });
+        var latest = rows.length ? Number(rows[0].id) || 0 : 0;
+        if (window._lastPayuNotifId == null) window._lastPayuNotifId = latest;
+        else if (latest > window._lastPayuNotifId) {
+          var n = rows[0] || {};
+          var amt = n.amount != null ? (' ₹' + Number(n.amount).toLocaleString('en-IN', { maximumFractionDigits: 0 })) : '';
+          try {
+            showBrowserNotif('💰 Payment received — IBCAB', (n.shop_name || 'Customer') + amt + ' paid via PayU.');
+            playAdminAlertBeep();
+          } catch(e2){}
+          window._lastPayuNotifId = latest;
+        }
+      }).catch(function(){});
     }
 
     // Every 45s while admin page is visible — each poll type has its own enable flag

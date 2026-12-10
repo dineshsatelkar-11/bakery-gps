@@ -743,11 +743,15 @@
 
     <div class="page" id="pg-history">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-            <div style="font-size:13px;font-weight:800;color:#1e293b">Your Past Orders</div>
-            <button class="btn-sm" onclick="loadHistory()" style="background:#f1f5f9;border:1.5px solid #e2e8f0;border-radius:10px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer;color:#1e293b;font-family:-apple-system,sans-serif">↻ Refresh</button>
+            <div style="font-size:13px;font-weight:800;color:#1e293b">History</div>
+            <button class="btn-sm" onclick="loadHistory(window._histSection||'payments')" style="background:#f1f5f9;border:1.5px solid #e2e8f0;border-radius:10px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer;color:#1e293b;font-family:-apple-system,sans-serif">↻ Refresh</button>
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:10px">
+            <button type="button" id="histSegPay" onclick="loadHistory('payments')" style="flex:1;padding:10px;border-radius:12px;border:1.5px solid #a5d6a7;background:#e8f5e9;color:#1a5a38;font-weight:800;font-size:12px;cursor:pointer">💳 Payments</button>
+            <button type="button" id="histSegOrders" onclick="loadHistory('orders')" style="flex:1;padding:10px;border-radius:12px;border:1.5px solid #e2e8f0;background:#fff;color:#1e293b;font-weight:800;font-size:12px;cursor:pointer">📦 Orders & deliveries</button>
         </div>
         <div id="histSummaryBar" style="display:none;gap:8px;flex-wrap:wrap;margin-bottom:10px"></div>
-        <div id="historyList"><div style="padding:20px;text-align:center;font-size:12px;color:#64748b;font-family:monospace">Loading…</div></div>
+        <div id="historyList"><div style="padding:20px;text-align:center;font-size:12px;color:#64748b">Choose Payments or Orders.</div></div>
     </div>
 
     <!-- TRACK TAB -->
@@ -2722,11 +2726,25 @@
     }
 
     
-function loadHistory(){
+function loadHistory(section){
+      section = section || window._histSection || 'payments';
+      window._histSection = section;
       var el  = document.getElementById('historyList');
       var sb  = document.getElementById('histSummaryBar');
       if (!el) return;
       if (sb) { sb.style.display = 'none'; sb.innerHTML = ''; }
+      var payBtn = document.getElementById('histSegPay');
+      var ordBtn = document.getElementById('histSegOrders');
+      if (payBtn) {
+        payBtn.style.background = section === 'payments' ? '#e8f5e9' : '#fff';
+        payBtn.style.color = section === 'payments' ? '#1a5a38' : '#1e293b';
+        payBtn.style.borderColor = section === 'payments' ? '#a5d6a7' : '#e2e8f0';
+      }
+      if (ordBtn) {
+        ordBtn.style.background = section === 'orders' ? '#e8f5e9' : '#fff';
+        ordBtn.style.color = section === 'orders' ? '#1a5a38' : '#1e293b';
+        ordBtn.style.borderColor = section === 'orders' ? '#a5d6a7' : '#e2e8f0';
+      }
       el.innerHTML = '<div style="padding:20px;text-align:center;font-size:12px;color:#64748b;font-family:monospace">Loading…</div>';
 
       if (!session || !session.shop_id) {
@@ -2734,15 +2752,23 @@ function loadHistory(){
         return;
       }
 
-      // 1) App-placed orders  2) Driver deliveries  3) Order line-items (items/qty)
-      Promise.all([
-        api({ action:'getCustomerOrders', shop_id: session.shop_id, limit: 30 }),
-        api({ action:'getShopDeliveryHistory', shop_id: session.shop_id, days: 90 }),
-        api({ action:'getShopOrdersHistory', shop_id: session.shop_id, days: 90 })
-      ]).then(function(res){
+      // Load only the selected section — fewer API calls and less data.
+      var calls = section === 'orders'
+        ? [
+            Promise.resolve([]),
+            api({ action:'getShopDeliveryHistory', shop_id: session.shop_id, days: 60 }),
+            api({ action:'getShopOrdersHistory', shop_id: session.shop_id, days: 60 })
+          ]
+        : [
+            api({ action:'getCustomerOrders', shop_id: session.shop_id, limit: 20 }),
+            Promise.resolve([]),
+            Promise.resolve([])
+          ];
+      Promise.all(calls).then(function(res){
         var custOrders = Array.isArray(res[0]) ? res[0] : [];
         var deliveries = Array.isArray(res[1]) ? res[1] : [];
         var shopOrders = Array.isArray(res[2]) ? res[2] : [];
+        window._histMode = section;
 
         // Map date → order row (items/qty) for joining with deliveries
         var orderByDate = {};
@@ -3019,7 +3045,11 @@ function loadHistory(){
           });
         }
 
-        el.innerHTML = html || '<div style="padding:30px;text-align:center;font-size:13px;color:#64748b;font-family:monospace">No orders or deliveries yet.</div>';
+        if (window._histMode === 'payments') {
+          el.innerHTML = payHtml || '<div style="padding:30px;text-align:center;font-size:13px;color:#64748b">No payments yet.</div>';
+        } else {
+          el.innerHTML = html || '<div style="padding:30px;text-align:center;font-size:13px;color:#64748b;font-family:monospace">No orders or deliveries yet.</div>';
+        }
       }).catch(function(err){
         console.error('loadHistory failed', err);
         el.innerHTML = '<div style="padding:30px;text-align:center;font-size:13px;color:#c8382a;font-family:monospace">Failed to load history.<br>Check connection and tap Refresh.</div>';
