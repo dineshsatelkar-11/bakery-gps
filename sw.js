@@ -352,14 +352,25 @@ self.addEventListener('fetch', function(e) {
   e.respondWith(
     fetch(e.request, { redirect: 'follow' })
       .then(function(res) {
-        // Do not cache redirects (Vercel cleanUrls). Caching them breaks iframe navigations.
-        if (res && res.ok && res.type !== 'opaqueredirect') {
-          var clone = res.clone();
+        // Safari: "Response served by service worker has redirections"
+        // happens when we return a fetch Response with response.redirected === true.
+        // Rebuild a clean response (same body/headers/status) without the redirect flag.
+        var out = res;
+        if (res && res.redirected) {
+          out = new Response(res.body, {
+            status: res.status,
+            statusText: res.statusText,
+            headers: res.headers
+          });
+        }
+        // Do not cache redirects / opaque redirects (Vercel cleanUrls).
+        if (out && out.ok && out.type !== 'opaqueredirect' && !(res && res.redirected)) {
+          var clone = out.clone();
           caches.open(CACHE).then(function(cache) {
             cache.put(e.request, clone).catch(function(){});
           });
         }
-        return res;
+        return out;
       })
       .catch(function() {
         return caches.match(e.request).then(function(cached) {

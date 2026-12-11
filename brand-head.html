@@ -501,11 +501,23 @@
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:8px">
         <div style="min-width:0">
           <div style="font-size:15px;font-weight:900;color:#0f172a;letter-spacing:-.2px">Payments</div>
-          <div style="font-size:12px;color:#64748b;line-height:1.45;margin-top:3px">Shop-wise outstanding for your brand. Totals only — invoice-level payment is handled by HQ.</div>
+          <div style="font-size:12px;color:#64748b;line-height:1.45;margin-top:3px">Shop-wise outstanding. Pay via gateway or send request to HQ.</div>
         </div>
         <button class="refresh-btn" onclick="loadInvoices()" title="Refresh">🔄</button>
       </div>
       <div id="inv-stats" class="stat-grid" style="margin:10px 0 12px;grid-template-columns:repeat(3,1fr)"></div>
+      <!-- Brand gateway enable (PayU) for own shops -->
+      <div id="brandGatewayCard" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:12px;margin-bottom:12px">
+        <div style="font-size:12px;font-weight:900;color:#0f172a;margin-bottom:4px">Payment gateway</div>
+        <div style="font-size:11px;color:#64748b;line-height:1.4;margin-bottom:8px">Enable online PayU for selected shops. Customers of those shops can pay on their app; you can also pay shop-wise from this screen.</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px" id="brandGwChips"></div>
+        <input type="search" id="brandGwSearch" placeholder="Search shop to enable…" oninput="brandGwSearch()" style="width:100%;padding:9px 10px;border:1.5px solid #e2e8f0;border-radius:10px;font-size:13px;box-sizing:border-box;margin-bottom:6px">
+        <div id="brandGwResults" style="max-height:140px;overflow:auto;border:1px solid #e2e8f0;border-radius:10px;display:none;background:#fff;margin-bottom:8px"></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" onclick="brandGwSave()" style="padding:9px 14px;border:none;border-radius:10px;background:#4f46e5;color:#fff;font-weight:800;font-size:12px;cursor:pointer">Save gateway shops</button>
+          <span id="brandGwMsg" style="font-size:11px;color:#64748b;font-family:monospace"></span>
+        </div>
+      </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
         <input id="inv-search" type="search" placeholder="Search shop / mobile / invoice…" oninput="renderInvoiceList()" style="flex:1;min-width:140px;padding:11px 12px;border:1.5px solid #e2e8f0;border-radius:12px;font-size:13px;background:#fff;outline:none">
       </div>
@@ -540,6 +552,15 @@
         <div style="font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.4px">Amount due</div>
         <div id="bpsAmt" style="font-size:28px;font-weight:900;font-family:monospace;color:#c8382a;margin-top:4px">₹0</div>
         <div id="bpsDocs" style="font-size:11px;color:#64748b;margin-top:6px;line-height:1.45;text-align:left"></div>
+      </div>
+
+      <!-- PayU gateway — shop-wise -->
+      <div id="bpsPayUBox" style="margin-bottom:12px">
+        <button type="button" id="bpsPayUBtn" onclick="startBrandPayUPayment()" style="width:100%;padding:15px 16px;border:none;border-radius:14px;background:linear-gradient(135deg,#4f46e5 0%,#7c3aed 55%,#a855f7 100%);color:#fff;font-weight:900;font-size:15px;cursor:pointer;box-shadow:0 8px 20px rgba(79,70,229,.25);display:flex;align-items:center;justify-content:center;gap:8px">
+          <span>₹</span><span id="bpsPayULabel">Pay with PayU</span>
+        </button>
+        <div id="bpsPayUMsg" style="display:none;margin-top:8px;font-size:12px;font-weight:700;text-align:center;line-height:1.4"></div>
+        <div style="text-align:center;font-size:11px;color:#94a3b8;margin:10px 0 2px">or pay offline</div>
       </div>
 
       <!-- UPI QR (same idea as customer Pay) -->
@@ -1056,6 +1077,12 @@
           return esc(o.zoho_invoice_number || ('#'+o.id)) + ' · ' + kind + ' · ' + _invMoney(_brandPayDue(o));
         }).join('<br>');
       }
+      var payuLbl = document.getElementById('bpsPayULabel');
+      if (payuLbl) payuLbl.textContent = 'Pay ₹' + (_brandPayTotal || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+      var payuBtn = document.getElementById('bpsPayUBtn');
+      if (payuBtn) { payuBtn.disabled = !(_brandPayTotal > 0); payuBtn.style.opacity = _brandPayTotal > 0 ? '1' : '0.55'; }
+      var payuMsg = document.getElementById('bpsPayUMsg');
+      if (payuMsg) { payuMsg.style.display = 'none'; payuMsg.textContent = ''; }
       var ref = document.getElementById('bpsRef');
       var note = document.getElementById('bpsNote');
       if (ref) ref.value = '';
@@ -1098,6 +1125,218 @@
       }
     }
     window.openBrandPaySheetForShop = openBrandPaySheetForShop;
+
+    /** Brand admin: pay selected shop invoices via PayU (same create-payment edge as customer). */
+    function startBrandPayUPayment(){
+      var total = Number(_brandPayTotal) || 0;
+      var ids = (_brandPayIds || []).slice();
+      var shopId = String(_brandPayShopId || '');
+      var msg = document.getElementById('bpsPayUMsg');
+      var btn = document.getElementById('bpsPayUBtn');
+      var lbl = document.getElementById('bpsPayULabel');
+      function show(t, ok){
+        if (!msg) return;
+        msg.style.display = 'block';
+        msg.style.color = ok ? '#166534' : '#c8382a';
+        msg.textContent = t || '';
+      }
+      if (!(total >= 1) || !shopId || !ids.length) {
+        show('No amount or invoices selected.', false);
+        return;
+      }
+      if (typeof CONFIG === 'undefined' || !CONFIG.SUPABASE_URL) {
+        show('Config missing.', false);
+        return;
+      }
+      if (btn) btn.disabled = true;
+      if (lbl) lbl.textContent = 'Preparing…';
+      show('Opening PayU…', true);
+      var shopName = '';
+      try {
+        var d0 = (_brandInvOrders || []).find(function(o){ return ids.indexOf(String(o.id)) >= 0; });
+        if (d0) shopName = d0.shop_name || '';
+      } catch (eN) {}
+      var staffUser = (sessionStorage.getItem('staffName') || localStorage.getItem('staffNamePersist') || 'brand').toString().toLowerCase().replace(/\s+/g, '');
+      var body = {
+        login_username: staffUser || 'brand',
+        shop_id: shopId,
+        shop_name: shopName || shopId,
+        amount: total,
+        productinfo: 'IBCAB brand invoices',
+        firstname: (shopName || 'Shop').slice(0, 60),
+        email: 'brand@ibcab.test',
+        phone: '9999999999',
+        invoice_ids: ids,
+        origin: (window.location.origin || '').replace(/\/$/, ''),
+        return_to: 'brand'
+      };
+      fetch(CONFIG.SUPABASE_URL + '/functions/v1/payu-create-payment', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + (CONFIG.SUPABASE_ANON_KEY || ''),
+          'apikey': CONFIG.SUPABASE_ANON_KEY || ''
+        },
+        body: JSON.stringify(body)
+      }).then(function(r){ return r.json().then(function(j){ return { ok: r.ok, status: r.status, j: j }; }); })
+      .then(function(res){
+        if (!res.ok || !res.j || !res.j.ok || !res.j.form) {
+          var err = (res.j && (res.j.error || res.j.hint)) || ('HTTP ' + res.status);
+          show('PayU error: ' + err, false);
+          if (btn) btn.disabled = false;
+          if (lbl) lbl.textContent = 'Pay ₹' + total.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+          return;
+        }
+        show('Redirecting to PayU…', true);
+        var f = document.createElement('form');
+        f.method = 'POST';
+        f.action = res.j.payu_url;
+        f.style.display = 'none';
+        var fields = res.j.form || {};
+        Object.keys(fields).forEach(function(k){
+          var inp = document.createElement('input');
+          inp.type = 'hidden';
+          inp.name = k;
+          inp.value = fields[k] == null ? '' : String(fields[k]);
+          f.appendChild(inp);
+        });
+        document.body.appendChild(f);
+        f.submit();
+      }).catch(function(e){
+        show('Network error: ' + (e && e.message ? e.message : e), false);
+        if (btn) btn.disabled = false;
+        if (lbl) lbl.textContent = 'Pay ₹' + total.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+      });
+    }
+    window.startBrandPayUPayment = startBrandPayUPayment;
+
+    // ── Brand gateway enable list (merge into global payu_enabled_shops) ──
+    var _brandGwEnabled = [];
+    var _brandGwAllShops = [];
+    function _brandGwSettingVal(row){
+      if (!row) return '';
+      if (Array.isArray(row)) return row[0] ? String(row[0].value || '') : '';
+      return String(row.value || '');
+    }
+    function brandGwRenderChips(){
+      var el = document.getElementById('brandGwChips');
+      if (!el) return;
+      var list = _brandGwEnabled || [];
+      if (!list.length) {
+        el.innerHTML = '<span style="font-size:11px;color:#94a3b8">No shops enabled yet</span>';
+        return;
+      }
+      el.innerHTML = list.map(function(id){
+        var shop = (_brandGwAllShops || []).find(function(s){
+          return String(s.shop_id||'').toLowerCase() === String(id).toLowerCase()
+            || String(s.login_username||'').toLowerCase() === String(id).toLowerCase();
+        });
+        var label = shop ? (shop.name || shop.shop_id || id) : id;
+        return '<span style="display:inline-flex;align-items:center;gap:4px;background:#eef2ff;color:#3730a3;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:800">'
+          + esc(label)
+          + ' <button type="button" data-id="'+esc(String(id))+'" onclick="brandGwRemove(this.getAttribute(\'data-id\'))" style="border:none;background:transparent;color:#6366f1;font-weight:900;cursor:pointer;padding:0 2px">×</button></span>';
+      }).join('');
+    }
+    function brandGwRemove(id){
+      id = String(id || '').toLowerCase();
+      _brandGwEnabled = (_brandGwEnabled || []).filter(function(x){ return String(x).toLowerCase() !== id; });
+      brandGwRenderChips();
+    }
+    window.brandGwRemove = brandGwRemove;
+    function brandGwSearch(){
+      var q = String((document.getElementById('brandGwSearch') || {}).value || '').trim().toLowerCase();
+      var box = document.getElementById('brandGwResults');
+      if (!box) return;
+      if (!q) { box.style.display = 'none'; box.innerHTML = ''; return; }
+      var shops = (_brandGwAllShops || []).filter(function(s){
+        var hay = [s.name, s.shop_id, s.login_username, s.mobile].join(' ').toLowerCase();
+        return hay.indexOf(q) >= 0;
+      }).slice(0, 12);
+      if (!shops.length) {
+        box.style.display = 'block';
+        box.innerHTML = '<div style="padding:10px;font-size:12px;color:#94a3b8">No match</div>';
+        return;
+      }
+      box.style.display = 'block';
+      box.innerHTML = shops.map(function(s){
+        var id = String(s.shop_id || s.login_username || '').trim();
+        return '<button type="button" style="display:block;width:100%;text-align:left;padding:10px 12px;border:none;border-bottom:1px solid #f1f5f9;background:#fff;cursor:pointer;font-size:12px" data-id="'+esc(id)+'" onclick="brandGwAdd(this.getAttribute(\'data-id\'))">'
+          + '<b>'+esc(s.name || id)+'</b> <span style="color:#94a3b8">'+esc(id)+'</span></button>';
+      }).join('');
+    }
+    window.brandGwSearch = brandGwSearch;
+    function brandGwAdd(id){
+      id = String(id || '').trim();
+      if (!id) return;
+      var low = id.toLowerCase();
+      if (_brandGwEnabled.indexOf(low) < 0 && _brandGwEnabled.indexOf(id) < 0) _brandGwEnabled.push(id);
+      brandGwRenderChips();
+      var search = document.getElementById('brandGwSearch');
+      if (search) search.value = '';
+      var box = document.getElementById('brandGwResults');
+      if (box) { box.style.display = 'none'; box.innerHTML = ''; }
+    }
+    window.brandGwAdd = brandGwAdd;
+    function brandGwSave(){
+      var msg = document.getElementById('brandGwMsg');
+      if (msg) msg.textContent = 'Saving…';
+      // Merge with global list: keep non-brand shops, replace brand's set
+      var brandIds = {};
+      (_brandGwAllShops || []).forEach(function(s){
+        var a = String(s.shop_id || '').trim().toLowerCase();
+        var b = String(s.login_username || '').trim().toLowerCase();
+        if (a) brandIds[a] = true;
+        if (b) brandIds[b] = true;
+      });
+      api({ action: 'getSetting', key: 'payu_enabled_shops' }).then(function(row){
+        var global = [];
+        try { global = JSON.parse(_brandGwSettingVal(row) || '[]'); } catch (e) { global = []; }
+        if (!Array.isArray(global)) global = [];
+        var kept = global.filter(function(x){
+          var k = String(x || '').trim().toLowerCase();
+          return k && !brandIds[k];
+        });
+        var merged = kept.concat(_brandGwEnabled || []);
+        // de-dupe
+        var seen = {};
+        merged = merged.filter(function(x){
+          var k = String(x).toLowerCase();
+          if (seen[k]) return false;
+          seen[k] = true;
+          return true;
+        });
+        return apiPost({ action: 'setSetting', key: 'payu_enabled_shops', value: JSON.stringify(merged) });
+      }).then(function(res){
+        if (res && res.ok === false) throw new Error(res.error || 'Save failed');
+        if (msg) msg.textContent = 'Saved · ' + (_brandGwEnabled.length) + ' shop(s) for your brand';
+      }).catch(function(e){
+        if (msg) msg.textContent = 'Save failed: ' + (e && e.message ? e.message : e);
+      });
+    }
+    window.brandGwSave = brandGwSave;
+    function brandGwLoad(){
+      _brandGwAllShops = (typeof _brandShopList !== 'undefined' && Array.isArray(_brandShopList))
+        ? _brandShopList.slice()
+        : ((typeof _shopList !== 'undefined' && Array.isArray(_shopList)) ? _shopList.slice() : []);
+      api({ action: 'getSetting', key: 'payu_enabled_shops' }).then(function(row){
+        var list = [];
+        try { list = JSON.parse(_brandGwSettingVal(row) || '[]'); } catch (e) { list = []; }
+        if (!Array.isArray(list)) list = [];
+        var brandIds = {};
+        (_brandGwAllShops || []).forEach(function(s){
+          var a = String(s.shop_id || '').trim().toLowerCase();
+          var b = String(s.login_username || '').trim().toLowerCase();
+          if (a) brandIds[a] = true;
+          if (b) brandIds[b] = true;
+        });
+        _brandGwEnabled = list.filter(function(x){
+          return brandIds[String(x || '').trim().toLowerCase()];
+        });
+        brandGwRenderChips();
+      }).catch(function(){ brandGwRenderChips(); });
+    }
+    window.brandGwLoad = brandGwLoad;
+
     function closeBrandPaySheet(){
       var sh = document.getElementById('brandPaySheet');
       if (sh) { sh.classList.remove('open'); sh.style.display = 'none'; }
@@ -1731,6 +1970,31 @@
       });
     }
 
+    // PayU return (from webhook redirect when brand paid shop-wise)
+    (function handleBrandPayUReturn(){
+      try {
+        var q = new URLSearchParams(window.location.search || '');
+        var payu = q.get('payu');
+        if (!payu) return;
+        var status = (q.get('status') || '').toLowerCase();
+        var txnid = q.get('txnid') || '';
+        var amount = q.get('amount') || '';
+        var ok = payu === 'success' || status === 'success' || status === 'captured';
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState({}, '', window.location.pathname + (window.location.hash || ''));
+        }
+        setTimeout(function(){
+          try { showTab('invoices'); } catch (e1) {}
+          var t = ok
+            ? ('✅ PayU success' + (amount ? (' · ₹' + amount) : '') + (txnid ? (' · ' + txnid) : ''))
+            : ('❌ PayU not completed' + (status ? (' · ' + status) : ''));
+          if (typeof _brandPayToast === 'function') _brandPayToast(t, ok);
+          else if (typeof alert === 'function') alert(t);
+          try { loadInvoices(); } catch (e2) {}
+        }, 300);
+      } catch (e) {}
+    })();
+
     // ── Brand invoices (all customers under brand) ──
     var _brandInvRows = []; // aggregated per shop
     var _brandInvOrders = []; // raw orders with invoice fields
@@ -1744,6 +2008,7 @@
       if (el) el.innerHTML = '<div class="card"><div class="empty-msg">Loading invoices…</div></div>';
       if (sum) sum.textContent = '';
       return loadBrandShops().then(function(){
+        try { brandGwLoad(); } catch (eGw) {}
         // Pull recent customer_orders (invoices live on these rows)
         return api({ action:'getCustomerOrders', limit: 800 }).then(function(list){
           if (!Array.isArray(list)) list = [];

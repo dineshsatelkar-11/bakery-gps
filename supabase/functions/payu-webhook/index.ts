@@ -250,20 +250,41 @@ type OrderRow = {
 };
 
 
-function browserRedirect(fields: Record<string, string>, ok: boolean, txnid: string, status: string, mihpayid: string): Response | null {
-  const accept = (fields.accept || "").toLowerCase();
-  const ua = (fields.user_agent || "").toLowerCase();
-  // PayU browser return is form POST; pure API/webhook often has no browser UA or asks for JSON.
-  // Always redirect when surl looks like a page or when key browser fields are present.
+function browserRedirect(
+  fields: Record<string, string>,
+  ok: boolean,
+  txnid: string,
+  status: string,
+  mihpayid: string,
+  amount?: string,
+): Response {
+  // PayU browser return is form POST to surl/furl. Always send the user back to the app.
+  // Server-to-server callers should pass format=json to get JSON instead.
   const origin = "https://bakery-gps.vercel.app";
-  const dest = origin + "/order.html?payu=" + (ok ? "success" : "failure")
+  const ret = empty(fields.udf4).toLowerCase();
+  const page = (ret === "brand" || ret === "brand-head") ? "/brand-head.html" : "/order.html";
+  const dest = origin + page + "?payu=" + (ok ? "success" : "failure")
     + "&txnid=" + encodeURIComponent(txnid || "")
     + "&status=" + encodeURIComponent(status || "")
-    + "&mihpayid=" + encodeURIComponent(mihpayid || "");
+    + "&mihpayid=" + encodeURIComponent(mihpayid || "")
+    + (amount ? ("&amount=" + encodeURIComponent(amount)) : "");
   return new Response(null, {
     status: 302,
-    headers: { ...corsHeaders, Location: dest },
+    headers: {
+      ...corsHeaders,
+      Location: dest,
+      "Cache-Control": "no-store",
+    },
   });
+}
+
+/** true when caller wants JSON (server webhook / debugging), not a browser bounce */
+function wantsJsonResponse(fields: Record<string, string>, req: Request): boolean {
+  if (empty(fields.format) === "json") return true;
+  const accept = (req.headers.get("accept") || "").toLowerCase();
+  // Browser form navigations typically send text/html; API tools send application/json
+  if (accept.includes("application/json") && !accept.includes("text/html")) return true;
+  return false;
 }
 
 Deno.serve(async (req) => {
@@ -474,6 +495,9 @@ Deno.serve(async (req) => {
     } catch (eHashLog) {
       console.warn("[payu-webhook] payment_attempts hash-fail log", eHashLog);
     }
+    if (!wantsJsonResponse(fields, req)) {
+      return browserRedirect(fields, false, txnid, status || "hash_fail", mihpayid, amountStr);
+    }
     return new Response(
       JSON.stringify({ ok: false, error: "Invalid hash", txnid, mihpayid }),
       {
@@ -483,10 +507,31 @@ Deno.serve(async (req) => {
     );
   }
 
+  // PayU status map:
+  // success/captured → paid
+  // pending/auth/in_progress → leave attempt open
+  // failure/failed/bounced/userCancelled/cancel/dropped/timeout → failed
   const isSuccess =
     status === "success" || status === "captured" || unmapped === "captured";
   const isPending =
-    status === "pending" || unmapped === "pending" || unmapped === "auth";
+    status === "pending" ||
+    unmapped === "pending" ||
+    unmapped === "auth" ||
+    status === "in progress" ||
+    status === "in_progress" ||
+    unmapped === "in_progress";
+  const isCancelled =
+    status === "usercancelled" ||
+    status === "user_cancelled" ||
+    status === "cancelled" ||
+    status === "canceled" ||
+    unmapped === "userCancelled" ||
+    unmapped === "cancelled";
+  const isBounced =
+    status === "bounced" ||
+    unmapped === "bounced" ||
+    status === "dropped" ||
+    unmapped === "dropped";
 
   // Always 200 for PayU after hash OK on non-success (ack, do not mark paid)
   if (!isSuccess) {
@@ -499,7 +544,10 @@ Deno.serve(async (req) => {
         unmapped ||
         status ||
         "not success";
-      const attemptStatus = isPending ? "started" : "failed";
+      let attemptStatus = "failed";
+      if (isPending) attemptStatus = "started";
+      else if (isCancelled) attemptStatus = "abandoned";
+      else if (isBounced) attemptStatus = "failed";
       await sb.from("payment_attempts").upsert(
         {
           txnid: txnid || `unknown-${Date.now()}`,
@@ -523,10 +571,17 @@ Deno.serve(async (req) => {
     } catch (eFail) {
       console.warn("[payu-webhook] payment_attempts failed log", eFail);
     }
-    const wantsJsonFail = empty(fields.format) === "json";
-    if (!wantsJsonFail && empty(fields.hash)) {
-      const redir = browserRedirect(fields, false, txnid, status, mihpayid);
-      if (redir) return redir;
+    // Record failed/pending/cancelled/bounced etc. — always ack PayU.
+    // Browser return → redirect to app so UI can show failure (not JSON).
+    if (!wantsJsonResponse(fields, req)) {
+      return browserRedirect(
+        fields,
+        false,
+        txnid,
+        status || unmapped || "failed",
+        mihpayid,
+        amountStr,
+      );
     }
     return new Response(
       JSON.stringify({
@@ -534,6 +589,7 @@ Deno.serve(async (req) => {
         verified: true,
         paid: false,
         status,
+        unmappedstatus: unmapped,
         txnid,
         mihpayid,
       }),
@@ -555,6 +611,31 @@ Deno.serve(async (req) => {
   } else if (shopId) {
     query = query.eq("shop_id", shopId).neq("payment_status", "paid");
   } else {
+    // Still log attempt + bounce browser; cannot mark invoices without shop/ids
+    try {
+      const nowMiss = new Date().toISOString();
+      await sb.from("payment_attempts").upsert(
+        {
+          txnid: txnid || `unknown-${Date.now()}`,
+          gateway: "payu",
+          status: "success",
+          shop_id: shopId || null,
+          login_username: loginUser || null,
+          amount: Number.isFinite(amountNum) ? amountNum : null,
+          mihpayid: mihpayid || null,
+          payu_status: status || "success",
+          error_message: "Missing shop_id / invoice ids in udf — paid at gateway, no invoices linked",
+          completed_at: nowMiss,
+          updated_at: nowMiss,
+        },
+        { onConflict: "txnid" },
+      );
+    } catch (eMiss) {
+      console.warn("[payu-webhook] missing-udf attempt log", eMiss);
+    }
+    if (!wantsJsonResponse(fields, req)) {
+      return browserRedirect(fields, true, txnid, status || "success", mihpayid, amountStr);
+    }
     return new Response(
       JSON.stringify({
         ok: false,
@@ -580,6 +661,31 @@ Deno.serve(async (req) => {
 
   const list = (Array.isArray(rows) ? rows : []) as OrderRow[];
   if (!list.length) {
+    // Gateway paid, but no open invoices to mark — still record attempt + return user to app
+    try {
+      const nowEmpty = new Date().toISOString();
+      await sb.from("payment_attempts").upsert(
+        {
+          txnid: txnid || `unknown-${Date.now()}`,
+          gateway: "payu",
+          status: "success",
+          shop_id: shopId || null,
+          login_username: loginUser || null,
+          amount: Number.isFinite(amountNum) ? amountNum : null,
+          mihpayid: mihpayid || null,
+          payu_status: status || "success",
+          error_message: "No matching unpaid invoices to mark paid",
+          completed_at: nowEmpty,
+          updated_at: nowEmpty,
+        },
+        { onConflict: "txnid" },
+      );
+    } catch (eEmpty) {
+      console.warn("[payu-webhook] empty-list attempt log", eEmpty);
+    }
+    if (!wantsJsonResponse(fields, req)) {
+      return browserRedirect(fields, true, txnid, status || "success", mihpayid, amountStr);
+    }
     return new Response(
       JSON.stringify({
         ok: true,
@@ -898,12 +1004,17 @@ Deno.serve(async (req) => {
     zohoError = "No Zoho invoice ids on orders (or only challans)";
   }
 
-  // Browser return (PayU form POST to surl) includes hash — redirect user back to the app.
-  // Dashboard server webhook / API calls get JSON (pass format=json to force JSON).
-  const wantsJson = empty(fields.format) === "json";
-  if (!wantsJson && empty(fields.hash)) {
-    const redir = browserRedirect(fields, true, txnid, status, ref);
-    if (redir) return redir;
+  // Browser return (PayU form POST to surl) — always redirect back to the app.
+  // Server webhooks / tools: pass format=json (or Accept: application/json) for JSON.
+  if (!wantsJsonResponse(fields, req)) {
+    return browserRedirect(
+      fields,
+      true,
+      txnid,
+      status || "success",
+      ref,
+      amountStr,
+    );
   }
   return new Response(
     JSON.stringify({
