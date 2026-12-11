@@ -94,39 +94,18 @@ Deno.serve(async (req) => {
     );
   }
 
-  // Allow if: demo user, PAYU_ALLOW_ALL, open-to-all setting, or shop in payu_enabled_shops.
-  // PAYU_DEMO_ONLY no longer blocks shops the admin enabled in the UI.
-  const allowAllSecret = (Deno.env.get("PAYU_ALLOW_ALL") || "").trim() === "1";
-  const demoOnly = (Deno.env.get("PAYU_DEMO_ONLY") || "").trim() === "1";
-  // Live opens everyone only when PAYU_DEMO_ONLY is not set. UI list always applies.
-  let allowed = allowAllSecret || DEMO_USERNAMES.has(loginUsername) || (mode === "live" && !demoOnly);
-  if (!allowed) {
-    try {
-      const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-      const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-      if (supabaseUrl && serviceKey) {
-        const sb = createClient(supabaseUrl, serviceKey);
-        const { data: rows } = await sb.from("settings").select("key,value").in("key", ["payu_open_to_all", "payu_enabled_shops"]);
-        const map: Record<string, string> = {};
-        for (const r of rows || []) map[String(r.key)] = String(r.value || "");
-        const open = String(map.payu_open_to_all || "").toLowerCase();
-        if (open === "true" || open === "1" || open === "yes") allowed = true;
-        let list: string[] = [];
-        try { list = JSON.parse(map.payu_enabled_shops || "[]"); } catch { list = []; }
-        if (!Array.isArray(list)) list = [];
-        const keys = list.map((x) => String(x).trim().toLowerCase()).filter(Boolean);
-        if (loginUsername && keys.includes(loginUsername)) allowed = true;
-        if (shopId && keys.includes(shopId.toLowerCase())) allowed = true;
-      }
-    } catch (e) {
-      console.warn("[payu-create] settings gate", e);
-    }
-  }
-  if (!allowed) {
+  // Live + PAYU_DEMO_ONLY=1 → real PayU endpoint, still only demo user
+  const demoOnly =
+    (Deno.env.get("PAYU_DEMO_ONLY") || "").trim() === "1";
+  const allowAll =
+    !demoOnly &&
+    (mode === "live" ||
+      (Deno.env.get("PAYU_ALLOW_ALL") || "").trim() === "1");
+  if (!allowAll && !DEMO_USERNAMES.has(loginUsername)) {
     return new Response(
       JSON.stringify({
-        error: "PayU is not enabled for this customer",
-        hint: "Add the shop in Admin → Payments → Transactions, or set payu_open_to_all",
+        error: "PayU is enabled only for demo customer",
+        hint: "login_username must be xyz111, or remove PAYU_DEMO_ONLY and use PAYU_MODE=live",
       }),
       {
         status: 403,

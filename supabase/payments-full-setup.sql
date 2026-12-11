@@ -20,6 +20,7 @@ ALTER TABLE customer_orders
   ADD COLUMN IF NOT EXISTS paid_amount numeric,
   ADD COLUMN IF NOT EXISTS payment_mode text,
   ADD COLUMN IF NOT EXISTS payment_ref text,
+  ADD COLUMN IF NOT EXISTS payment_txn_id text,
   ADD COLUMN IF NOT EXISTS paid_at timestamptz,
   ADD COLUMN IF NOT EXISTS paid_by text,
   ADD COLUMN IF NOT EXISTS customer_claimed_paid boolean DEFAULT false,
@@ -67,6 +68,7 @@ CREATE TABLE IF NOT EXISTS payment_requests (
   status text NOT NULL DEFAULT 'pending',  -- pending | approved | rejected
   customer_note text,
   payment_ref text,
+  payment_txn_id text,
   payment_proof_file_id text,
   payment_proof_url text,
   requested_at timestamptz DEFAULT now(),

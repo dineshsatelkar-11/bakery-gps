@@ -1479,6 +1479,7 @@ function normalizeProducts(list) {
         if (b.paid_amount !== undefined)     upd.paid_amount      = b.paid_amount;
         if (b.payment_mode !== undefined)    upd.payment_mode     = b.payment_mode;
         if (b.payment_ref !== undefined)     upd.payment_ref      = b.payment_ref;
+        if (b.payment_txn_id !== undefined)  upd.payment_txn_id   = b.payment_txn_id;
         if (b.paid_at !== undefined)         upd.paid_at          = b.paid_at;
         if (b.paid_by !== undefined)         upd.paid_by          = b.paid_by;
         if (b.zoho_payment_id !== undefined) upd.zoho_payment_id  = b.zoho_payment_id;
@@ -2010,6 +2011,7 @@ function normalizeProducts(list) {
         if (!shopId && !ids.length) return Promise.resolve({ ok: false, error: 'shop_id or ids required' });
         var mode = b.payment_mode || 'bank';
         var ref = b.payment_ref || '';
+        var txnId = b.payment_txn_id != null ? String(b.payment_txn_id).trim().slice(0, 64) : '';
         var paidBy = b.paid_by || 'admin';
         var paidAt = b.paid_at || new Date().toISOString();
         // Fetch open claimed rows for shop
@@ -2051,6 +2053,7 @@ function normalizeProducts(list) {
                   paid_at: paidAt,
                   customer_claimed_paid: false
                 };
+                if (txnId) body.payment_txn_id = txnId;
                 return sbPatch('customer_orders', { id: o.id }, body).then(function(){ updated++; });
               });
             });
@@ -2071,6 +2074,9 @@ function normalizeProducts(list) {
           paid_by: b.paid_by != null ? b.paid_by : '',
           customer_claimed_paid: false
         };
+        if (b.payment_txn_id !== undefined) {
+          payUpd.payment_txn_id = b.payment_txn_id != null ? String(b.payment_txn_id).trim().slice(0, 64) : null;
+        }
         if (st === 'paid') {
           payUpd.paid_at = b.paid_at || new Date().toISOString();
           if (payUpd.balance_due == null) payUpd.balance_due = 0;
@@ -2080,6 +2086,7 @@ function normalizeProducts(list) {
           payUpd.paid_amount = null;
           payUpd.payment_mode = '';
           payUpd.payment_ref = '';
+          payUpd.payment_txn_id = null;
           payUpd.paid_by = '';
           if (b.balance_due != null) payUpd.balance_due = b.balance_due;
         }

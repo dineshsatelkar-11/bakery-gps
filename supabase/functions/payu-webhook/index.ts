@@ -399,6 +399,7 @@ Deno.serve(async (req) => {
           paid_amount: 0,
           payment_mode: null,
           payment_ref: null,
+          payment_txn_id: null,
           paid_at: null,
           paid_by: null,
           zoho_invoice_status: "sent",
@@ -642,7 +643,9 @@ Deno.serve(async (req) => {
   }
 
   const now = new Date().toISOString();
+  // payment_ref = bank / gateway payment id (mihpayid); payment_txn_id = merchant txnid
   const ref = (mihpayid || txnid || "").slice(0, 64);
+  const txnIdStore = (txnid || "").slice(0, 64) || null;
   const payMode = ("payu:" + (mode || "payu")).slice(0, 32);
   const ids = list.map((r) => r.id);
 
@@ -672,6 +675,7 @@ Deno.serve(async (req) => {
           paid_amount: due,
           payment_mode: payMode,
           payment_ref: ref,
+          payment_txn_id: txnIdStore,
           paid_at: now,
           paid_by: "webhook:payu",
           customer_claimed_paid: false,
@@ -735,6 +739,7 @@ Deno.serve(async (req) => {
       status: "approved",
       customer_note: "PayU auto · txn " + txnid + (loginUser ? " · " + loginUser : ""),
       payment_ref: ref,
+      payment_txn_id: txnIdStore,
       requested_at: now,
       requested_by: "payu-webhook",
       resolved_at: now,
@@ -831,8 +836,12 @@ Deno.serve(async (req) => {
               zohoError = "No positive invoice amounts for Zoho payment";
             } else {
               const dateStr = now.slice(0, 10);
-              const refNum = (ref || txnid || "PAYU").slice(0, 50);
-              const payload = {
+              // reference_number = bank ref (mihpayid); description carries merchant txnid
+              const refNum = (ref || "PAYU").slice(0, 50);
+              const descParts: string[] = [];
+              if (txnid) descParts.push("Txn ID: " + txnid);
+              if (mihpayid && mihpayid !== ref) descParts.push("mihpayid: " + mihpayid);
+              const payload: Record<string, unknown> = {
                 customer_id: contactId,
                 amount: Math.round(totalAmt * 100) / 100,
                 date: dateStr,
@@ -841,6 +850,7 @@ Deno.serve(async (req) => {
                 account_id: String(zohoAccountId),
                 invoices: invLines,
               };
+              if (descParts.length) payload.description = descParts.join(" · ");
               const url =
                 booksBase(creds.dc) +
                 "/customerpayments?organization_id=" +

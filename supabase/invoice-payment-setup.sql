@@ -8,6 +8,7 @@ ALTER TABLE customer_orders
   ADD COLUMN IF NOT EXISTS paid_amount numeric,
   ADD COLUMN IF NOT EXISTS payment_mode text,
   ADD COLUMN IF NOT EXISTS payment_ref text,
+  ADD COLUMN IF NOT EXISTS payment_txn_id text,
   ADD COLUMN IF NOT EXISTS paid_at timestamptz,
   ADD COLUMN IF NOT EXISTS paid_by text,
   ADD COLUMN IF NOT EXISTS customer_claimed_paid boolean DEFAULT false,

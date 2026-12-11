@@ -2949,6 +2949,7 @@
             shop_id: o.shop_id,
             shop_name: o.shop_name || o.shop_id || 'Shop',
             payment_ref: o.payment_ref || '',
+            payment_txn_id: o.payment_txn_id || '',
             payment_mode: o.payment_mode || '',
             paid_at: o.paid_at || o.payment_confirmed_at || '',
             zoho_payment_id: o.zoho_payment_id || '',
@@ -2961,6 +2962,7 @@
         g.rows.push(o);
         if (o.shop_name) g.shop_name = o.shop_name;
         if (o.payment_ref && !g.payment_ref) g.payment_ref = o.payment_ref;
+        if (o.payment_txn_id && !g.payment_txn_id) g.payment_txn_id = o.payment_txn_id;
         if (o.payment_mode && !g.payment_mode) g.payment_mode = o.payment_mode;
         if (o.paid_at && (!g.paid_at || String(o.paid_at) > String(g.paid_at))) g.paid_at = o.paid_at;
         if (o.zoho_payment_id) g.zoho_payment_id = o.zoho_payment_id;
@@ -3022,6 +3024,7 @@
                 (paidLbl ? esc(paidLbl)+' · ' : '')+
                 esc(g.payment_mode || '')+
                 (g.payment_ref ? '<br><b>UTR:</b> '+esc(g.payment_ref) : '')+
+                (g.payment_txn_id ? '<br><b>Txn ID:</b> '+esc(g.payment_txn_id) : '')+
                 (g.zoho_payment_id ? '<br><span style="font-size:10px">Zoho pay: '+esc(String(g.zoho_payment_id).slice(0,18))+'…</span>' : '')+
               '</div>'+
               '<div style="margin-top:6px;font-size:18px;font-weight:900;font-family:monospace;color:#1a5a38">₹'+total.toLocaleString('en-IN',{maximumFractionDigits:2})+'</div>'+
@@ -3149,6 +3152,7 @@
       var meta = '<div style="font-size:11px;color:#8a7a6a;font-family:monospace;line-height:1.6;margin-bottom:12px">';
       if (o.payment_mode) meta += 'Mode: <b style="color:#4a2f14">'+esc(o.payment_mode)+'</b><br>';
       if (o.payment_ref) meta += 'UTR: <b style="color:#4a2f14">'+esc(o.payment_ref)+'</b><br>';
+      if (o.payment_txn_id) meta += 'Txn ID: <b style="color:#4a2f14">'+esc(o.payment_txn_id)+'</b><br>';
       if (o.paid_at) meta += 'Paid at: '+esc(String(o.paid_at).slice(0,16).replace('T',' '))+'<br>';
       if (o.zoho_invoice_status) meta += 'Zoho: '+esc(String(o.zoho_invoice_status))+'<br>';
       if (!paid) meta += 'Status: <b style="color:#c8382a">'+esc(o.payment_status || 'unpaid')+'</b><br>';
@@ -4552,7 +4556,7 @@
      * Single Zoho customer payment for one or more invoices (same shop).
      * invoices: [{ invoice_id, amount_applied }, ...]
      */
-    function payDeskRecordZohoPaymentBatch(rows, mode, ref) {
+    function payDeskRecordZohoPaymentBatch(rows, mode, ref, txnId) {
       rows = (rows || []).filter(function(o){ return o && o.zoho_invoice_id && !_payIsChallan(o); });
       if (!rows.length) return Promise.resolve({ skipped: true, reason: 'no_zoho_rows' });
       if (typeof zohoEdge !== 'function') return Promise.reject(new Error('Zoho not available'));
@@ -4570,8 +4574,7 @@
       var dateStr = (typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0,10));
       var refNum = ref || ('IBCAB-' + rows.map(function(r){ return r.id; }).join('-'));
       if (refNum.length > 50) refNum = refNum.slice(0, 50);
-      return zohoEdge('create_customer_payment', {
-        payment_payload: {
+      var payload = {
           customer_id: contactId,
           amount: totalAmt,
           date: dateStr,
@@ -4580,7 +4583,11 @@
           // Deposit into [ 1 ] It's BAKED Craft & Artisanal Bakery (not Undeposited Funds)
           account_id: (typeof CONFIG !== 'undefined' && CONFIG.ZOHO_PAYMENT_ACCOUNT_ID) ? String(CONFIG.ZOHO_PAYMENT_ACCOUNT_ID) : '3249544000000190499',
           invoices: invLines
-        }
+      };
+      var tid = txnId != null ? String(txnId).trim() : '';
+      if (tid) payload.description = 'Txn ID: ' + tid;
+      return zohoEdge('create_customer_payment', {
+        payment_payload: payload
       }).then(function(data){
         if (!data) throw new Error('Empty Zoho response');
         if (data.code != null && Number(data.code) !== 0) {
@@ -4600,13 +4607,13 @@
     }
 
     /** Legacy single-invoice helper — uses batch of one */
-    function payDeskRecordZohoPayment(o, amount, mode, ref) {
+    function payDeskRecordZohoPayment(o, amount, mode, ref, txnId) {
       if (!o || !o.zoho_invoice_id) return Promise.resolve({ skipped: true, reason: 'no_zoho_id' });
       if (String(o.zoho_doc_type||'').toLowerCase().indexOf('challan') >= 0 ||
           String(o.zoho_doc_type||'') === 'delivery_challan') {
         return Promise.reject(new Error('Convert challan to invoice in Zoho first, then mark paid'));
       }
-      return payDeskRecordZohoPaymentBatch([o], mode, ref);
+      return payDeskRecordZohoPaymentBatch([o], mode, ref, txnId);
     }
 
     /** First available payment screenshot from related claim rows */
@@ -4706,8 +4713,8 @@
     }
 
     /** Mark one order paid in app after Zoho (or when no Zoho id). */
-    function payDeskMarkLocalPaid(o, amt, mode, ref, zohoPaymentId) {
-      return apiPost({
+    function payDeskMarkLocalPaid(o, amt, mode, ref, zohoPaymentId, txnId) {
+      var body = {
         action: 'markInvoicePayment',
         id: o.id,
         payment_status: 'paid',
@@ -4719,12 +4726,15 @@
         invoice_total: o.invoice_total != null ? o.invoice_total : amt,
         zoho_payment_id: zohoPaymentId || '',
         customer_claimed_paid: false
-      }).then(function(res){
+      };
+      if (txnId != null && String(txnId).trim()) body.payment_txn_id = String(txnId).trim().slice(0, 64);
+      return apiPost(body).then(function(res){
         if (res && res.ok === false) throw new Error(res.error || 'DB mark paid failed');
         o.payment_status = 'paid';
         o.balance_due = 0;
         o.customer_claimed_paid = false;
         o.zoho_invoice_status = 'paid';
+        if (body.payment_txn_id) o.payment_txn_id = body.payment_txn_id;
         return res;
       });
     }
@@ -4733,11 +4743,12 @@
      * Full path: ONE Zoho payment for all linked invoices (same shop) → local paid → notify.
      * Example: invoices ₹500 + ₹1000 → single Zoho payment ₹1500 applied to both.
      */
-    function payDeskSettleWithZoho(relatedRows, mode, ref) {
+    function payDeskSettleWithZoho(relatedRows, mode, ref, txnId) {
       relatedRows = (relatedRows || []).slice();
       if (!relatedRows.length) return Promise.reject(new Error('No invoices'));
       var mode2 = mode || 'bank';
       var ref2 = ref || '';
+      var txn2 = txnId || '';
       var total = relatedRows.reduce(function(s,o){ return s + _payDue(o); }, 0);
       var results = [];
 
@@ -4767,7 +4778,7 @@
         if (stillChallan.length) {
           return Promise.reject(new Error('Convert challan to invoice in Zoho first, then mark paid'));
         }
-        chain = payDeskRecordZohoPaymentBatch(zohoRows, mode2, ref2);
+        chain = payDeskRecordZohoPaymentBatch(zohoRows, mode2, ref2, txn2);
       }
 
       return chain.then(function(zr){
@@ -4781,7 +4792,7 @@
             markChain = markChain.then(function(){
               var amt = _payDue(o);
               var useZpid = (o.zoho_invoice_id && !_payIsChallan(o)) ? zpid : '';
-              return payDeskMarkLocalPaid(o, amt, mode2, ref2, useZpid).then(function(){
+              return payDeskMarkLocalPaid(o, amt, mode2, ref2, useZpid, txn2).then(function(){
                 results.push({ id: o.id, zoho: !!useZpid });
               });
             });

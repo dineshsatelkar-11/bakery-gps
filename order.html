@@ -2816,6 +2816,7 @@ function loadHistory(section){
             payMap[k] = {
               key: k,
               payment_ref: o.payment_ref || '',
+              payment_txn_id: o.payment_txn_id || '',
               paid_at: o.paid_at || o.customer_claimed_at || '',
               payment_proof_url: o.payment_proof_url || '',
               payment_status: o.payment_status || '',
@@ -2826,6 +2827,7 @@ function loadHistory(section){
           var g = payMap[k];
           g.rows.push(o);
           if (o.payment_ref && !g.payment_ref) g.payment_ref = o.payment_ref;
+          if (o.payment_txn_id && !g.payment_txn_id) g.payment_txn_id = o.payment_txn_id;
           if (o.payment_proof_url && !g.payment_proof_url) g.payment_proof_url = o.payment_proof_url;
           if (String(o.payment_status||'').toLowerCase()==='paid') g.payment_status = 'paid';
           if (o.paid_at && (!g.paid_at || String(o.paid_at) > String(g.paid_at))) g.paid_at = o.paid_at;
@@ -2871,7 +2873,7 @@ function loadHistory(section){
               '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center">'+
                 '<div style="font-size:13px;font-weight:800">Payment · ₹'+total.toLocaleString('en-IN',{maximumFractionDigits:2})+'</div>'+badge+
               '</div>'+
-              '<div style="font-size:11px;color:#64748b;font-family:monospace;margin-top:4px">'+(when?esc(when):'')+(g.payment_ref?(' · UTR: '+esc(g.payment_ref)):'')+'</div>'+
+              '<div style="font-size:11px;color:#64748b;font-family:monospace;margin-top:4px">'+(when?esc(when):'')+(g.payment_ref?(' · UTR: '+esc(g.payment_ref)):'')+(g.payment_txn_id?(' · Txn: '+esc(g.payment_txn_id)):'')+'</div>'+
               '<div style="margin-top:8px;padding:8px 10px;background:#f8fafc;border-radius:10px">'+
                 '<div style="font-size:10px;font-weight:800;color:#64748b;margin-bottom:4px">INVOICES COVERED · TAP FOR DETAILS</div>'+invLines+
               '</div>'+
@@ -4729,10 +4731,11 @@ function _payUnpaidTotal(){
       var ship = o.shipping_amount != null ? parseFloat(o.shipping_amount) : null;
       function money(n){ return '₹' + (Number(n)||0).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
       var meta = '';
-      if (paid || o.payment_mode || o.payment_ref || o.paid_at) {
+      if (paid || o.payment_mode || o.payment_ref || o.payment_txn_id || o.paid_at) {
         meta = '<div style="font-size:11px;color:#64748b;font-family:monospace;line-height:1.6;margin-bottom:12px">';
         if (o.payment_mode) meta += 'Mode: <b style="color:#1e293b">'+esc(o.payment_mode)+'</b><br>';
         if (o.payment_ref) meta += 'UTR: <b style="color:#1e293b">'+esc(o.payment_ref)+'</b><br>';
+        if (o.payment_txn_id) meta += 'Txn ID: <b style="color:#1e293b">'+esc(o.payment_txn_id)+'</b><br>';
         if (o.paid_at) meta += 'Paid at: '+esc(String(o.paid_at).slice(0,16).replace('T',' '))+'<br>';
         meta += '</div>';
       }
@@ -4952,9 +4955,12 @@ function _payUnpaidTotal(){
       var btn = document.getElementById('payuPayBtn');
       var badge = document.getElementById('payuModeBadge');
       if (badge) {
-        var live = true;
+        var live = false;
         try {
-          live = String((typeof CONFIG !== 'undefined' && CONFIG.PAYU_MODE) || 'live').toLowerCase() !== 'test';
+          live = (typeof CONFIG !== 'undefined') && (
+            String(CONFIG.PAYU_MODE || '').toLowerCase() === 'live' ||
+            CONFIG.PAYU_OPEN === true || CONFIG.PAYU_OPEN === 1
+          );
         } catch (eB) {}
         badge.textContent = live ? 'LIVE' : 'TEST';
         badge.style.background = live ? '#dcfce7' : '#e0e7ff';
