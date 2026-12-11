@@ -97,7 +97,9 @@ Deno.serve(async (req) => {
   // Allow if: demo user, PAYU_ALLOW_ALL, open-to-all setting, or shop in payu_enabled_shops.
   // PAYU_DEMO_ONLY no longer blocks shops the admin enabled in the UI.
   const allowAllSecret = (Deno.env.get("PAYU_ALLOW_ALL") || "").trim() === "1";
-  let allowed = allowAllSecret || DEMO_USERNAMES.has(loginUsername) || mode === "live";
+  const demoOnly = (Deno.env.get("PAYU_DEMO_ONLY") || "").trim() === "1";
+  // Live opens everyone only when PAYU_DEMO_ONLY is not set. UI list always applies.
+  let allowed = allowAllSecret || DEMO_USERNAMES.has(loginUsername) || (mode === "live" && !demoOnly);
   if (!allowed) {
     try {
       const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
