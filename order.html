@@ -4952,12 +4952,9 @@ function _payUnpaidTotal(){
       var btn = document.getElementById('payuPayBtn');
       var badge = document.getElementById('payuModeBadge');
       if (badge) {
-        var live = false;
+        var live = true;
         try {
-          live = (typeof CONFIG !== 'undefined') && (
-            String(CONFIG.PAYU_MODE || '').toLowerCase() === 'live' ||
-            CONFIG.PAYU_OPEN === true || CONFIG.PAYU_OPEN === 1
-          );
+          live = String((typeof CONFIG !== 'undefined' && CONFIG.PAYU_MODE) || 'live').toLowerCase() !== 'test';
         } catch (eB) {}
         badge.textContent = live ? 'LIVE' : 'TEST';
         badge.style.background = live ? '#dcfce7' : '#e0e7ff';
