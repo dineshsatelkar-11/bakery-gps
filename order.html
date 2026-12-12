@@ -5089,6 +5089,79 @@ function _payUnpaidTotal(){
         }
       } catch (ePs) {}
     });
+    // Reconcile last PayU attempt against DB (handles user closing PayU tab)
+    function _reconcilePayUAttempt(last){
+      if (!last) return;
+      var shopId = (typeof session !== 'undefined' && session) ? String(session.shop_id || '').trim() : '';
+      var user = (typeof session !== 'undefined' && session) ? String(session.login_username || session.username || '').trim().toLowerCase() : '';
+      var txnid = last.txnid || '';
+      var url = CONFIG.SUPABASE_URL + '/rest/v1/payment_attempts?select=txnid,status,amount,payu_status,mihpayid,error_message,started_at,completed_at&order=started_at.desc&limit=3';
+      if (txnid) url += '&txnid=eq.' + encodeURIComponent(txnid);
+      else if (shopId) url += '&shop_id=eq.' + encodeURIComponent(shopId);
+      else if (user) url += '&login_username=eq.' + encodeURIComponent(user);
+      else {
+        _showLastAttemptFallback(last);
+        return;
+      }
+      fetch(url, {
+        headers: {
+          apikey: CONFIG.SUPABASE_ANON_KEY,
+          Authorization: 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
+        }
+      }).then(function(r){ return r.ok ? r.json() : []; }).then(function(rows){
+        rows = Array.isArray(rows) ? rows : [];
+        var row = rows[0];
+        if (!row) {
+          _showLastAttemptFallback(last);
+          return;
+        }
+        var st = String(row.status || '').toLowerCase();
+        if (st === 'success') {
+          var m = '✅ Payment successful';
+          if (row.amount) m += ' · ₹' + Number(row.amount).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+          if (row.txnid) m += ' · Txn ' + String(row.txnid).slice(0, 20);
+          _payuShowMsg(m, true);
+          try {
+            sessionStorage.setItem('payuLastAttempt', JSON.stringify({
+              ok: true,
+              txnid: row.txnid || txnid,
+              amount: row.amount || last.amount,
+              mihpayid: row.mihpayid || '',
+              dbPaid: true,
+              at: Date.now()
+            }));
+          } catch(e){}
+          try { if (typeof loadPaymentsTab === 'function') loadPaymentsTab(); } catch(e2){}
+          try { if (typeof renderPayUBox === 'function') renderPayUBox(); } catch(e3){}
+        } else if (st === 'started' || st === 'pending') {
+          var ageMin = row.started_at ? Math.round((Date.now() - new Date(row.started_at).getTime()) / 60000) : 0;
+          var msg = '⏳ Payment is still processing';
+          if (ageMin > 0 && ageMin < 60) msg += ' (' + ageMin + ' min ago)';
+          msg += '. If you completed payment on PayU, please wait a moment and refresh.';
+          _payuShowMsg(msg, true);
+        } else {
+          // failed / abandoned
+          var fail = '❌ Last PayU attempt ' + (st || 'failed');
+          if (row.error_message) fail += '. ' + String(row.error_message).slice(0, 100);
+          else if (last.msg && last.msg !== 'started') fail += '. ' + last.msg;
+          _payuShowMsg(fail, false);
+        }
+      }).catch(function(){
+        _showLastAttemptFallback(last);
+      });
+    }
+    function _showLastAttemptFallback(last){
+      if (last.ok) {
+        var m = '✅ Last PayU: SUCCESS · txn ' + (last.txnid || '');
+        if (last.amount) m += ' · ₹' + last.amount;
+        _payuShowMsg(m, true);
+      } else if (last.msg === 'started') {
+        _payuShowMsg('⏳ Payment was started. If you completed it on PayU, please refresh in a moment.', true);
+      } else {
+        _payuShowMsg('❌ Last PayU attempt failed. ' + (last.msg || 'Try again.'), false);
+      }
+    }
+
     // Handle return from PayU (surl / furl)
     // Verify + mark paid via payu-webhook when hash is present (browser backup to server webhook).
     (function handlePayUReturn(){
@@ -5106,19 +5179,11 @@ function _payUnpaidTotal(){
         try { last = JSON.parse(sessionStorage.getItem('payuLastAttempt') || 'null'); } catch(e) {}
 
         if (!payu && !status && !txnid) {
-          if (last && last.at && (Date.now() - last.at) < 15 * 60 * 1000) {
+          if (last && last.at && (Date.now() - last.at) < 30 * 60 * 1000) {
             setTimeout(function(){
               try { if (typeof showTab === 'function') showTab('payments'); } catch(e){}
-              if (last.ok) {
-                var m = '✅ Last PayU: SUCCESS · txn ' + (last.txnid || '');
-                if (last.amount) m += ' · ₹' + last.amount;
-                if (last.dbPaid) m += ' · invoices updated';
-                else if (last.zoho_payment_id) m += ' · Zoho ' + last.zoho_payment_id;
-                _payuShowMsg(m, true);
-              } else {
-                _payuShowMsg('❌ Last PayU attempt failed. ' + (last.msg || 'Try again.'), false);
-              }
-            }, 500);
+              _reconcilePayUAttempt(last);
+            }, 400);
           }
           return;
         }
