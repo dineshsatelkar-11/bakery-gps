@@ -681,6 +681,7 @@
                   <span style="font-size:18px;line-height:1">₹</span>
                   <span id="payuBtnLabel">Pay with PayU</span>
                 </button>
+                <button type="button" id="payuCancelBtn" onclick="cancelPayUAttempt()" style="display:none;width:100%;margin-top:8px;padding:12px 14px;border-radius:12px;border:1.5px solid #fca5a5;background:#fff5f5;color:#b91c1c;font-weight:800;font-size:13px;cursor:pointer">Cancel payment &amp; try again</button>
                 <div id="payuAmtLbl" style="display:none">₹0</div>
                 <div id="payuMsg" style="display:none;margin-top:10px;font-size:12px;font-weight:700;line-height:1.4;text-align:center"></div>
             </div>
@@ -4946,29 +4947,174 @@ function _payUnpaidTotal(){
       return u === 'xyz111';
     }
     function _isPayUDemoCustomer(){ return _canUsePayU(); }
+
+    // Open PayU attempt (status started/pending) — disable Pay + show Cancel
+    var _payuOpenAttempt = null; // { txnid, status, amount, started_at }
+    var _PAYU_OPEN_MAX_MIN = 120; // treat as open for up to 2 hours
+
+    function _payuSetCancelVisible(show){
+      var c = document.getElementById('payuCancelBtn');
+      if (c) c.style.display = show ? 'block' : 'none';
+    }
+    function _payuApplyProcessingUi(attempt){
+      _payuOpenAttempt = attempt || null;
+      var btn = document.getElementById('payuPayBtn');
+      var label = document.getElementById('payuBtnLabel');
+      var total = typeof _payUnpaidTotal === 'function' ? _payUnpaidTotal() : 0;
+      if (attempt) {
+        if (btn) {
+          btn.disabled = true;
+          btn.style.opacity = '0.55';
+          btn.style.filter = 'grayscale(.15)';
+        }
+        if (label) label.textContent = 'Payment processing…';
+        _payuSetCancelVisible(true);
+        var ageMin = attempt.started_at
+          ? Math.max(0, Math.round((Date.now() - new Date(attempt.started_at).getTime()) / 60000))
+          : 0;
+        var m = '⏳ Payment is still processing';
+        if (ageMin > 0 && ageMin < 120) m += ' (' + ageMin + ' min ago)';
+        if (attempt.txnid) m += '. Txn ' + String(attempt.txnid).slice(0, 18);
+        m += '. Wait for confirmation, or cancel to try again.';
+        _payuShowMsg(m, true);
+      } else {
+        _payuSetCancelVisible(false);
+        if (btn) {
+          btn.disabled = total < 1;
+          btn.style.opacity = total >= 1 ? '1' : '0.55';
+          btn.style.filter = total >= 1 ? 'none' : 'grayscale(.15)';
+        }
+        if (label) {
+          label.textContent = total >= 1
+            ? ('Pay ₹' + total.toLocaleString('en-IN', { maximumFractionDigits: 0 }))
+            : 'No amount due';
+        }
+      }
+    }
+    function _fetchOpenPayUAttempt(){
+      if (!_canUsePayU() || !session) return Promise.resolve(null);
+      var shopId = String(session.shop_id || '').trim();
+      var user = String(session.login_username || session.username || '').trim().toLowerCase();
+      var url = CONFIG.SUPABASE_URL + '/rest/v1/payment_attempts?select=id,txnid,status,amount,shop_id,login_username,error_message,started_at,completed_at&status=in.(started,pending)&order=started_at.desc&limit=1';
+      if (shopId) url += '&shop_id=eq.' + encodeURIComponent(shopId);
+      else if (user) url += '&login_username=eq.' + encodeURIComponent(user);
+      else return Promise.resolve(null);
+      return fetch(url, {
+        headers: {
+          apikey: CONFIG.SUPABASE_ANON_KEY,
+          Authorization: 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
+        }
+      }).then(function(r){ return r.ok ? r.json() : []; }).then(function(rows){
+        var row = Array.isArray(rows) && rows[0] ? rows[0] : null;
+        if (!row) return null;
+        var ageMin = row.started_at
+          ? (Date.now() - new Date(row.started_at).getTime()) / 60000
+          : 9999;
+        if (ageMin > _PAYU_OPEN_MAX_MIN) return null;
+        return row;
+      }).catch(function(){ return null; });
+    }
+    function cancelPayUAttempt(){
+      var attempt = _payuOpenAttempt;
+      var txnid = attempt && attempt.txnid ? String(attempt.txnid) : '';
+      try {
+        var last = JSON.parse(sessionStorage.getItem('payuLastAttempt') || 'null');
+        if (!txnid && last && last.txnid) txnid = String(last.txnid);
+      } catch (eL) {}
+      var shopId = session ? String(session.shop_id || '').trim() : '';
+      var user = session ? String(session.login_username || session.username || '').trim().toLowerCase() : '';
+      var cBtn = document.getElementById('payuCancelBtn');
+      if (cBtn) { cBtn.disabled = true; cBtn.textContent = 'Cancelling…'; }
+      _payuShowMsg('Cancelling payment attempt…', true);
+
+      function finish(ok, msg){
+        if (cBtn) { cBtn.disabled = false; cBtn.textContent = 'Cancel payment & try again'; }
+        if (ok) {
+          _payuOpenAttempt = null;
+          try { sessionStorage.removeItem('payuLastAttempt'); } catch (eR) {}
+          _payuApplyProcessingUi(null);
+          _payuShowMsg(msg || 'Payment cancelled. You can pay again.', true);
+          try { if (typeof renderPayUBox === 'function') renderPayUBox(); } catch (e2) {}
+        } else {
+          _payuShowMsg(msg || 'Could not cancel. Please try again.', false);
+        }
+      }
+
+      var body = {
+        txnid: txnid || undefined,
+        shop_id: shopId || undefined,
+        login_username: user || undefined,
+        reason: 'Cancelled by customer'
+      };
+      // Prefer edge (service role); fall back to api.js
+      fetch(CONFIG.SUPABASE_URL + '/functions/v1/payu-cancel-payment', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + (CONFIG.SUPABASE_ANON_KEY || ''),
+          'apikey': CONFIG.SUPABASE_ANON_KEY || ''
+        },
+        body: JSON.stringify(body)
+      }).then(function(r){ return r.json().then(function(j){ return { ok: r.ok, j: j }; }); })
+      .then(function(res){
+        if (res.j && (res.j.ok || res.j.cancelled)) {
+          finish(true, res.j.cancelled === false
+            ? (res.j.message || 'No open payment to cancel.')
+            : 'Payment cancelled. You can pay again.');
+          return;
+        }
+        // Fallback via apiPost
+        if (typeof apiPost === 'function') {
+          return apiPost({
+            action: 'cancelPaymentAttempt',
+            txnid: txnid || undefined,
+            shop_id: shopId || undefined,
+            login_username: user || undefined,
+            reason: 'Cancelled by customer'
+          }).then(function(r2){
+            if (r2 && r2.ok) finish(true, r2.cancelled === false ? (r2.message || 'No open payment to cancel.') : 'Payment cancelled. You can pay again.');
+            else finish(false, (r2 && r2.error) || (res.j && res.j.error) || 'Cancel failed');
+          });
+        }
+        finish(false, (res.j && res.j.error) || 'Cancel failed');
+      }).catch(function(e){
+        if (typeof apiPost === 'function') {
+          return apiPost({
+            action: 'cancelPaymentAttempt',
+            txnid: txnid || undefined,
+            shop_id: shopId || undefined,
+            login_username: user || undefined,
+            reason: 'Cancelled by customer'
+          }).then(function(r2){
+            if (r2 && r2.ok) finish(true, r2.cancelled === false ? (r2.message || 'No open payment to cancel.') : 'Payment cancelled. You can pay again.');
+            else finish(false, (r2 && r2.error) || (e && e.message) || 'Cancel failed');
+          }).catch(function(e2){
+            finish(false, (e2 && e2.message) || 'Network error');
+          });
+        }
+        finish(false, (e && e.message) || 'Network error');
+      });
+    }
+    window.cancelPayUAttempt = cancelPayUAttempt;
+
     function renderPayUBox(){
       var box = document.getElementById('payuBox');
       if (!box) return;
       if (!_canUsePayU()) {
         box.style.display = 'none';
+        _payuSetCancelVisible(false);
         return;
       }
       var total = typeof _payUnpaidTotal === 'function' ? _payUnpaidTotal() : 0;
       var amtEl = document.getElementById('payuAmtLbl');
-      var btn = document.getElementById('payuPayBtn');
-      var label = document.getElementById('payuBtnLabel');
       if (amtEl) amtEl.textContent = '₹' + (total || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
       box.style.display = 'block';
-      if (btn) {
-        btn.disabled = total < 1;
-        btn.style.opacity = total >= 1 ? '1' : '0.55';
-        btn.style.filter = total >= 1 ? 'none' : 'grayscale(.15)';
-      }
-      if (label) {
-        label.textContent = total >= 1
-          ? ('Pay ₹' + total.toLocaleString('en-IN', { maximumFractionDigits: 0 }))
-          : 'No amount due';
-      }
+      // Default UI then refresh from open attempt
+      _payuApplyProcessingUi(null);
+      _fetchOpenPayUAttempt().then(function(row){
+        if (row) _payuApplyProcessingUi(row);
+        else _payuApplyProcessingUi(null);
+      });
     }
     function _payuShowMsg(text, ok){
       var el = document.getElementById('payuMsg');
@@ -4982,6 +5128,11 @@ function _payUnpaidTotal(){
         _payuShowMsg('PayU is not enabled for this account yet.', false);
         return;
       }
+      if (_payuOpenAttempt) {
+        _payuShowMsg('A payment is still processing. Cancel it first if you want to try again.', false);
+        _payuSetCancelVisible(true);
+        return;
+      }
       var total = typeof _payUnpaidTotal === 'function' ? _payUnpaidTotal() : 0;
       if (total < 1) {
         _payuShowMsg('No amount due.', false);
@@ -4993,6 +5144,7 @@ function _payUnpaidTotal(){
       var lbl = document.getElementById('payuBtnLabel');
       if (btn) btn.disabled = true;
       if (lbl) lbl.textContent = 'Preparing…';
+      _payuSetCancelVisible(false);
       _payuShowMsg('Opening PayU…', true);
 
       var origin = window.location.origin || '';
@@ -5037,10 +5189,18 @@ function _payUnpaidTotal(){
             at: Date.now()
           }));
         } catch (eStore) {}
+        // Optimistically lock Pay button until return / cancel
+        _payuApplyProcessingUi({
+          txnid: res.j.txnid || '',
+          status: 'started',
+          amount: res.j.amount || total,
+          started_at: new Date().toISOString()
+        });
         // Build and auto-submit form to PayU
         var payuUrl = res.j.payu_url || '';
         if (!payuUrl) {
           _payuShowMsg('PayU error: missing checkout URL', false);
+          _payuApplyProcessingUi(null);
           if (btn) { btn.disabled = false; renderPayUBox(); }
           return;
         }
@@ -5089,6 +5249,77 @@ function _payUnpaidTotal(){
         }
       } catch (ePs) {}
     });
+    // Reconcile last PayU attempt against DB (handles user closing PayU tab)
+    function _reconcilePayUAttempt(last){
+      if (!last) return;
+      var shopId = (typeof session !== 'undefined' && session) ? String(session.shop_id || '').trim() : '';
+      var user = (typeof session !== 'undefined' && session) ? String(session.login_username || session.username || '').trim().toLowerCase() : '';
+      var txnid = last.txnid || '';
+      var url = CONFIG.SUPABASE_URL + '/rest/v1/payment_attempts?select=txnid,status,amount,payu_status,mihpayid,error_message,started_at,completed_at&order=started_at.desc&limit=3';
+      if (txnid) url += '&txnid=eq.' + encodeURIComponent(txnid);
+      else if (shopId) url += '&shop_id=eq.' + encodeURIComponent(shopId);
+      else if (user) url += '&login_username=eq.' + encodeURIComponent(user);
+      else {
+        _showLastAttemptFallback(last);
+        return;
+      }
+      fetch(url, {
+        headers: {
+          apikey: CONFIG.SUPABASE_ANON_KEY,
+          Authorization: 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
+        }
+      }).then(function(r){ return r.ok ? r.json() : []; }).then(function(rows){
+        rows = Array.isArray(rows) ? rows : [];
+        var row = rows[0];
+        if (!row) {
+          _showLastAttemptFallback(last);
+          return;
+        }
+        var st = String(row.status || '').toLowerCase();
+        if (st === 'success') {
+          var m = '✅ Payment successful';
+          if (row.amount) m += ' · ₹' + Number(row.amount).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+          if (row.txnid) m += ' · Txn ' + String(row.txnid).slice(0, 20);
+          _payuShowMsg(m, true);
+          try {
+            sessionStorage.setItem('payuLastAttempt', JSON.stringify({
+              ok: true,
+              txnid: row.txnid || txnid,
+              amount: row.amount || last.amount,
+              mihpayid: row.mihpayid || '',
+              dbPaid: true,
+              at: Date.now()
+            }));
+          } catch(e){}
+          try { if (typeof loadPaymentsTab === 'function') loadPaymentsTab(); } catch(e2){}
+          try { if (typeof renderPayUBox === 'function') renderPayUBox(); } catch(e3){}
+        } else if (st === 'started' || st === 'pending') {
+          _payuApplyProcessingUi(row);
+        } else {
+          // failed / abandoned
+          _payuApplyProcessingUi(null);
+          var fail = '❌ Last PayU attempt ' + (st || 'failed');
+          if (row.error_message) fail += '. ' + String(row.error_message).slice(0, 100);
+          else if (last.msg && last.msg !== 'started') fail += '. ' + last.msg;
+          fail += ' You can try again.';
+          _payuShowMsg(fail, false);
+        }
+      }).catch(function(){
+        _showLastAttemptFallback(last);
+      });
+    }
+    function _showLastAttemptFallback(last){
+      if (last.ok) {
+        var m = '✅ Last PayU: SUCCESS · txn ' + (last.txnid || '');
+        if (last.amount) m += ' · ₹' + last.amount;
+        _payuShowMsg(m, true);
+      } else if (last.msg === 'started') {
+        _payuShowMsg('⏳ Payment was started. If you completed it on PayU, please refresh in a moment.', true);
+      } else {
+        _payuShowMsg('❌ Last PayU attempt failed. ' + (last.msg || 'Try again.'), false);
+      }
+    }
+
     // Handle return from PayU (surl / furl)
     // Verify + mark paid via payu-webhook when hash is present (browser backup to server webhook).
     (function handlePayUReturn(){
@@ -5106,19 +5337,11 @@ function _payUnpaidTotal(){
         try { last = JSON.parse(sessionStorage.getItem('payuLastAttempt') || 'null'); } catch(e) {}
 
         if (!payu && !status && !txnid) {
-          if (last && last.at && (Date.now() - last.at) < 15 * 60 * 1000) {
+          if (last && last.at && (Date.now() - last.at) < 30 * 60 * 1000) {
             setTimeout(function(){
               try { if (typeof showTab === 'function') showTab('payments'); } catch(e){}
-              if (last.ok) {
-                var m = '✅ Last PayU: SUCCESS · txn ' + (last.txnid || '');
-                if (last.amount) m += ' · ₹' + last.amount;
-                if (last.dbPaid) m += ' · invoices updated';
-                else if (last.zoho_payment_id) m += ' · Zoho ' + last.zoho_payment_id;
-                _payuShowMsg(m, true);
-              } else {
-                _payuShowMsg('❌ Last PayU attempt failed. ' + (last.msg || 'Try again.'), false);
-              }
-            }, 500);
+              _reconcilePayUAttempt(last);
+            }, 400);
           }
           return;
         }

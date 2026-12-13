@@ -501,23 +501,11 @@
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:8px">
         <div style="min-width:0">
           <div style="font-size:15px;font-weight:900;color:#0f172a;letter-spacing:-.2px">Payments</div>
-          <div style="font-size:12px;color:#64748b;line-height:1.45;margin-top:3px">Shop-wise outstanding. Pay via gateway or send request to HQ.</div>
+          <div style="font-size:12px;color:#64748b;line-height:1.45;margin-top:3px">Shop-wise outstanding. Pay via PayU (only for shops enabled by HQ) or send request to HQ.</div>
         </div>
         <button class="refresh-btn" onclick="loadInvoices()" title="Refresh">🔄</button>
       </div>
       <div id="inv-stats" class="stat-grid" style="margin:10px 0 12px;grid-template-columns:repeat(3,1fr)"></div>
-      <!-- Brand gateway enable (PayU) for own shops -->
-      <div id="brandGatewayCard" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:12px;margin-bottom:12px">
-        <div style="font-size:12px;font-weight:900;color:#0f172a;margin-bottom:4px">Payment gateway</div>
-        <div style="font-size:11px;color:#64748b;line-height:1.4;margin-bottom:8px">Enable online PayU for selected shops. Customers of those shops can pay on their app; you can also pay shop-wise from this screen.</div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px" id="brandGwChips"></div>
-        <input type="search" id="brandGwSearch" placeholder="Search shop to enable…" oninput="brandGwSearch()" style="width:100%;padding:9px 10px;border:1.5px solid #e2e8f0;border-radius:10px;font-size:13px;box-sizing:border-box;margin-bottom:6px">
-        <div id="brandGwResults" style="max-height:140px;overflow:auto;border:1px solid #e2e8f0;border-radius:10px;display:none;background:#fff;margin-bottom:8px"></div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button type="button" onclick="brandGwSave()" style="padding:9px 14px;border:none;border-radius:10px;background:#4f46e5;color:#fff;font-weight:800;font-size:12px;cursor:pointer">Save gateway shops</button>
-          <span id="brandGwMsg" style="font-size:11px;color:#64748b;font-family:monospace"></span>
-        </div>
-      </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
         <input id="inv-search" type="search" placeholder="Search shop / mobile / invoice…" oninput="renderInvoiceList()" style="flex:1;min-width:140px;padding:11px 12px;border:1.5px solid #e2e8f0;border-radius:12px;font-size:13px;background:#fff;outline:none">
       </div>
@@ -559,6 +547,7 @@
         <button type="button" id="bpsPayUBtn" onclick="startBrandPayUPayment()" style="width:100%;padding:15px 16px;border:none;border-radius:14px;background:linear-gradient(135deg,#4f46e5 0%,#7c3aed 55%,#a855f7 100%);color:#fff;font-weight:900;font-size:15px;cursor:pointer;box-shadow:0 8px 20px rgba(79,70,229,.25);display:flex;align-items:center;justify-content:center;gap:8px">
           <span>₹</span><span id="bpsPayULabel">Pay with PayU</span>
         </button>
+        <button type="button" id="bpsPayUCancelBtn" onclick="cancelBrandPayUAttempt()" style="display:none;width:100%;margin-top:8px;padding:12px 14px;border-radius:12px;border:1.5px solid #fca5a5;background:#fff5f5;color:#b91c1c;font-weight:800;font-size:13px;cursor:pointer">Cancel payment &amp; try again</button>
         <div id="bpsPayUMsg" style="display:none;margin-top:8px;font-size:12px;font-weight:700;text-align:center;line-height:1.4"></div>
         <div style="text-align:center;font-size:11px;color:#94a3b8;margin:10px 0 2px">or pay offline</div>
       </div>
@@ -1080,9 +1069,27 @@
       var payuLbl = document.getElementById('bpsPayULabel');
       if (payuLbl) payuLbl.textContent = 'Pay ₹' + (_brandPayTotal || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
       var payuBtn = document.getElementById('bpsPayUBtn');
-      if (payuBtn) { payuBtn.disabled = !(_brandPayTotal > 0); payuBtn.style.opacity = _brandPayTotal > 0 ? '1' : '0.55'; }
+      var payuBox = document.getElementById('bpsPayUBox');
       var payuMsg = document.getElementById('bpsPayUMsg');
+      var payuCancel = document.getElementById('bpsPayUCancelBtn');
       if (payuMsg) { payuMsg.style.display = 'none'; payuMsg.textContent = ''; }
+      if (payuCancel) payuCancel.style.display = 'none';
+      _brandLoadPayuEnabled().then(function(){
+        var enabled = _brandPayuIsEnabled(_brandPayShopId);
+        if (payuBox) payuBox.style.display = enabled ? '' : 'none';
+        if (payuBtn) {
+          payuBtn.disabled = !enabled || !(_brandPayTotal > 0);
+          payuBtn.style.opacity = (enabled && _brandPayTotal > 0) ? '1' : '0.55';
+          if (!enabled && payuMsg) {
+            payuMsg.style.display = 'block';
+            payuMsg.style.color = '#c8382a';
+            payuMsg.textContent = 'PayU not enabled for this shop (HQ must enable it).';
+          }
+        }
+        if (enabled) {
+          try { _brandRefreshOpenPayU(); } catch (eOpen) {}
+        }
+      });
       var ref = document.getElementById('bpsRef');
       var note = document.getElementById('bpsNote');
       if (ref) ref.value = '';
@@ -1126,6 +1133,189 @@
     }
     window.openBrandPaySheetForShop = openBrandPaySheetForShop;
 
+
+    // ── PayU enable gate (read-only for brand admin) ──
+    var _brandPayuEnabledCache = null;
+    function _brandPayuIsEnabled(shopId){
+      shopId = String(shopId || '').trim().toLowerCase();
+      if (!shopId) return false;
+      var list = _brandPayuEnabledCache || [];
+      return list.indexOf(shopId) >= 0;
+    }
+    function _brandLoadPayuEnabled(){
+      if (_brandPayuEnabledCache !== null) return Promise.resolve(_brandPayuEnabledCache);
+      return api({ action: 'getSetting', key: 'payu_enabled_shops' }).then(function(row){
+        var raw = '';
+        if (row) {
+          if (Array.isArray(row)) raw = row[0] ? String(row[0].value || '') : '';
+          else raw = String(row.value || '');
+        }
+        var list = [];
+        try { list = JSON.parse(raw || '[]'); } catch (e) { list = []; }
+        if (!Array.isArray(list)) list = [];
+        _brandPayuEnabledCache = list.map(function(x){ return String(x).trim().toLowerCase(); }).filter(Boolean);
+        return _brandPayuEnabledCache;
+      }).catch(function(){
+        _brandPayuEnabledCache = [];
+        return _brandPayuEnabledCache;
+      });
+    }
+
+    // Open PayU attempt for selected shop — disable Pay + show Cancel
+    var _brandPayuOpenAttempt = null;
+    var _BRAND_PAYU_OPEN_MAX_MIN = 120;
+
+    function _brandPayuShow(t, ok){
+      var msg = document.getElementById('bpsPayUMsg');
+      if (!msg) return;
+      msg.style.display = 'block';
+      msg.style.color = ok ? '#166534' : '#c8382a';
+      msg.textContent = t || '';
+    }
+    function _brandPayuApplyProcessingUi(attempt){
+      _brandPayuOpenAttempt = attempt || null;
+      var btn = document.getElementById('bpsPayUBtn');
+      var lbl = document.getElementById('bpsPayULabel');
+      var cancelBtn = document.getElementById('bpsPayUCancelBtn');
+      var total = Number(_brandPayTotal) || 0;
+      var enabled = _brandPayuIsEnabled(_brandPayShopId);
+      if (attempt) {
+        if (btn) {
+          btn.disabled = true;
+          btn.style.opacity = '0.55';
+        }
+        if (lbl) lbl.textContent = 'Payment processing…';
+        if (cancelBtn) cancelBtn.style.display = 'block';
+        var ageMin = attempt.started_at
+          ? Math.max(0, Math.round((Date.now() - new Date(attempt.started_at).getTime()) / 60000))
+          : 0;
+        var m = '⏳ Payment is still processing';
+        if (ageMin > 0 && ageMin < 120) m += ' (' + ageMin + ' min ago)';
+        if (attempt.txnid) m += '. Txn ' + String(attempt.txnid).slice(0, 18);
+        m += '. Wait for confirmation, or cancel to try again.';
+        _brandPayuShow(m, true);
+      } else {
+        if (cancelBtn) cancelBtn.style.display = 'none';
+        if (btn) {
+          btn.disabled = !enabled || !(total > 0);
+          btn.style.opacity = (enabled && total > 0) ? '1' : '0.55';
+        }
+        if (lbl) {
+          lbl.textContent = total > 0
+            ? ('Pay ₹' + total.toLocaleString('en-IN', { maximumFractionDigits: 0 }))
+            : 'Pay with PayU';
+        }
+      }
+    }
+    function _brandRefreshOpenPayU(){
+      var shopId = String(_brandPayShopId || '').trim();
+      if (!shopId || typeof CONFIG === 'undefined' || !CONFIG.SUPABASE_URL) {
+        _brandPayuApplyProcessingUi(null);
+        return Promise.resolve(null);
+      }
+      var url = CONFIG.SUPABASE_URL + '/rest/v1/payment_attempts?select=id,txnid,status,amount,shop_id,login_username,error_message,started_at,completed_at&status=in.(started,pending)&shop_id=eq.' +
+        encodeURIComponent(shopId) + '&order=started_at.desc&limit=1';
+      return fetch(url, {
+        headers: {
+          apikey: CONFIG.SUPABASE_ANON_KEY,
+          Authorization: 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
+        }
+      }).then(function(r){ return r.ok ? r.json() : []; }).then(function(rows){
+        var row = Array.isArray(rows) && rows[0] ? rows[0] : null;
+        if (!row) {
+          _brandPayuApplyProcessingUi(null);
+          return null;
+        }
+        var ageMin = row.started_at
+          ? (Date.now() - new Date(row.started_at).getTime()) / 60000
+          : 9999;
+        if (ageMin > _BRAND_PAYU_OPEN_MAX_MIN) {
+          _brandPayuApplyProcessingUi(null);
+          return null;
+        }
+        _brandPayuApplyProcessingUi(row);
+        return row;
+      }).catch(function(){
+        _brandPayuApplyProcessingUi(null);
+        return null;
+      });
+    }
+    function cancelBrandPayUAttempt(){
+      var attempt = _brandPayuOpenAttempt;
+      var txnid = attempt && attempt.txnid ? String(attempt.txnid) : '';
+      try {
+        var last = JSON.parse(sessionStorage.getItem('brandPayuLastAttempt') || 'null');
+        if (!txnid && last && last.txnid) txnid = String(last.txnid);
+      } catch (eL) {}
+      var shopId = String(_brandPayShopId || '').trim();
+      var cBtn = document.getElementById('bpsPayUCancelBtn');
+      if (cBtn) { cBtn.disabled = true; cBtn.textContent = 'Cancelling…'; }
+      _brandPayuShow('Cancelling payment attempt…', true);
+
+      function finish(ok, msg){
+        if (cBtn) { cBtn.disabled = false; cBtn.textContent = 'Cancel payment & try again'; }
+        if (ok) {
+          _brandPayuOpenAttempt = null;
+          try { sessionStorage.removeItem('brandPayuLastAttempt'); } catch (eR) {}
+          _brandPayuApplyProcessingUi(null);
+          _brandPayuShow(msg || 'Payment cancelled. You can pay again.', true);
+        } else {
+          _brandPayuShow(msg || 'Could not cancel. Please try again.', false);
+        }
+      }
+
+      var body = {
+        txnid: txnid || undefined,
+        shop_id: shopId || undefined,
+        reason: 'Cancelled by brand admin'
+      };
+      fetch(CONFIG.SUPABASE_URL + '/functions/v1/payu-cancel-payment', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + (CONFIG.SUPABASE_ANON_KEY || ''),
+          'apikey': CONFIG.SUPABASE_ANON_KEY || ''
+        },
+        body: JSON.stringify(body)
+      }).then(function(r){ return r.json().then(function(j){ return { ok: r.ok, j: j }; }); })
+      .then(function(res){
+        if (res.j && (res.j.ok || res.j.cancelled)) {
+          finish(true, res.j.cancelled === false
+            ? (res.j.message || 'No open payment to cancel.')
+            : 'Payment cancelled. You can pay again.');
+          return;
+        }
+        if (typeof apiPost === 'function') {
+          return apiPost({
+            action: 'cancelPaymentAttempt',
+            txnid: txnid || undefined,
+            shop_id: shopId || undefined,
+            reason: 'Cancelled by brand admin'
+          }).then(function(r2){
+            if (r2 && r2.ok) finish(true, r2.cancelled === false ? (r2.message || 'No open payment to cancel.') : 'Payment cancelled. You can pay again.');
+            else finish(false, (r2 && r2.error) || (res.j && res.j.error) || 'Cancel failed');
+          });
+        }
+        finish(false, (res.j && res.j.error) || 'Cancel failed');
+      }).catch(function(e){
+        if (typeof apiPost === 'function') {
+          return apiPost({
+            action: 'cancelPaymentAttempt',
+            txnid: txnid || undefined,
+            shop_id: shopId || undefined,
+            reason: 'Cancelled by brand admin'
+          }).then(function(r2){
+            if (r2 && r2.ok) finish(true, r2.cancelled === false ? (r2.message || 'No open payment to cancel.') : 'Payment cancelled. You can pay again.');
+            else finish(false, (r2 && r2.error) || (e && e.message) || 'Cancel failed');
+          }).catch(function(e2){
+            finish(false, (e2 && e2.message) || 'Network error');
+          });
+        }
+        finish(false, (e && e.message) || 'Network error');
+      });
+    }
+    window.cancelBrandPayUAttempt = cancelBrandPayUAttempt;
+
     /** Brand admin: pay selected shop invoices via PayU (same create-payment edge as customer). */
     function startBrandPayUPayment(){
       var total = Number(_brandPayTotal) || 0;
@@ -1142,6 +1332,18 @@
       }
       if (!(total >= 1) || !shopId || !ids.length) {
         show('No amount or invoices selected.', false);
+        return;
+      }
+      if (_brandPayuOpenAttempt) {
+        show('A payment is still processing. Cancel it first if you want to try again.', false);
+        var cBtn = document.getElementById('bpsPayUCancelBtn');
+        if (cBtn) cBtn.style.display = 'block';
+        return;
+      }
+      // Brand admin can use PayU only for shops already enabled by HQ
+      if (!_brandPayuIsEnabled(shopId)) {
+        show('PayU is not enabled for this shop. Contact HQ to enable the payment gateway.', false);
+        if (btn) btn.disabled = false;
         return;
       }
       if (typeof CONFIG === 'undefined' || !CONFIG.SUPABASE_URL) {
@@ -1188,6 +1390,22 @@
           return;
         }
         show('Redirecting to PayU…', true);
+        try {
+          sessionStorage.setItem('brandPayuLastAttempt', JSON.stringify({
+            ok: null,
+            txnid: res.j.txnid || '',
+            amount: res.j.amount || String(total),
+            shop_id: shopId,
+            msg: 'started',
+            at: Date.now()
+          }));
+        } catch (eStore) {}
+        _brandPayuApplyProcessingUi({
+          txnid: res.j.txnid || '',
+          status: 'started',
+          amount: res.j.amount || total,
+          started_at: new Date().toISOString()
+        });
         var f = document.createElement('form');
         f.method = 'POST';
         f.action = res.j.payu_url;
@@ -1206,136 +1424,10 @@
         show('Network error: ' + (e && e.message ? e.message : e), false);
         if (btn) btn.disabled = false;
         if (lbl) lbl.textContent = 'Pay ₹' + total.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+        _brandPayuApplyProcessingUi(null);
       });
     }
     window.startBrandPayUPayment = startBrandPayUPayment;
-
-    // ── Brand gateway enable list (merge into global payu_enabled_shops) ──
-    var _brandGwEnabled = [];
-    var _brandGwAllShops = [];
-    function _brandGwSettingVal(row){
-      if (!row) return '';
-      if (Array.isArray(row)) return row[0] ? String(row[0].value || '') : '';
-      return String(row.value || '');
-    }
-    function brandGwRenderChips(){
-      var el = document.getElementById('brandGwChips');
-      if (!el) return;
-      var list = _brandGwEnabled || [];
-      if (!list.length) {
-        el.innerHTML = '<span style="font-size:11px;color:#94a3b8">No shops enabled yet</span>';
-        return;
-      }
-      el.innerHTML = list.map(function(id){
-        var shop = (_brandGwAllShops || []).find(function(s){
-          return String(s.shop_id||'').toLowerCase() === String(id).toLowerCase()
-            || String(s.login_username||'').toLowerCase() === String(id).toLowerCase();
-        });
-        var label = shop ? (shop.name || shop.shop_id || id) : id;
-        return '<span style="display:inline-flex;align-items:center;gap:4px;background:#eef2ff;color:#3730a3;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:800">'
-          + esc(label)
-          + ' <button type="button" data-id="'+esc(String(id))+'" onclick="brandGwRemove(this.getAttribute(\'data-id\'))" style="border:none;background:transparent;color:#6366f1;font-weight:900;cursor:pointer;padding:0 2px">×</button></span>';
-      }).join('');
-    }
-    function brandGwRemove(id){
-      id = String(id || '').toLowerCase();
-      _brandGwEnabled = (_brandGwEnabled || []).filter(function(x){ return String(x).toLowerCase() !== id; });
-      brandGwRenderChips();
-    }
-    window.brandGwRemove = brandGwRemove;
-    function brandGwSearch(){
-      var q = String((document.getElementById('brandGwSearch') || {}).value || '').trim().toLowerCase();
-      var box = document.getElementById('brandGwResults');
-      if (!box) return;
-      if (!q) { box.style.display = 'none'; box.innerHTML = ''; return; }
-      var shops = (_brandGwAllShops || []).filter(function(s){
-        var hay = [s.name, s.shop_id, s.login_username, s.mobile].join(' ').toLowerCase();
-        return hay.indexOf(q) >= 0;
-      }).slice(0, 12);
-      if (!shops.length) {
-        box.style.display = 'block';
-        box.innerHTML = '<div style="padding:10px;font-size:12px;color:#94a3b8">No match</div>';
-        return;
-      }
-      box.style.display = 'block';
-      box.innerHTML = shops.map(function(s){
-        var id = String(s.shop_id || s.login_username || '').trim();
-        return '<button type="button" style="display:block;width:100%;text-align:left;padding:10px 12px;border:none;border-bottom:1px solid #f1f5f9;background:#fff;cursor:pointer;font-size:12px" data-id="'+esc(id)+'" onclick="brandGwAdd(this.getAttribute(\'data-id\'))">'
-          + '<b>'+esc(s.name || id)+'</b> <span style="color:#94a3b8">'+esc(id)+'</span></button>';
-      }).join('');
-    }
-    window.brandGwSearch = brandGwSearch;
-    function brandGwAdd(id){
-      id = String(id || '').trim();
-      if (!id) return;
-      var low = id.toLowerCase();
-      if (_brandGwEnabled.indexOf(low) < 0 && _brandGwEnabled.indexOf(id) < 0) _brandGwEnabled.push(id);
-      brandGwRenderChips();
-      var search = document.getElementById('brandGwSearch');
-      if (search) search.value = '';
-      var box = document.getElementById('brandGwResults');
-      if (box) { box.style.display = 'none'; box.innerHTML = ''; }
-    }
-    window.brandGwAdd = brandGwAdd;
-    function brandGwSave(){
-      var msg = document.getElementById('brandGwMsg');
-      if (msg) msg.textContent = 'Saving…';
-      // Merge with global list: keep non-brand shops, replace brand's set
-      var brandIds = {};
-      (_brandGwAllShops || []).forEach(function(s){
-        var a = String(s.shop_id || '').trim().toLowerCase();
-        var b = String(s.login_username || '').trim().toLowerCase();
-        if (a) brandIds[a] = true;
-        if (b) brandIds[b] = true;
-      });
-      api({ action: 'getSetting', key: 'payu_enabled_shops' }).then(function(row){
-        var global = [];
-        try { global = JSON.parse(_brandGwSettingVal(row) || '[]'); } catch (e) { global = []; }
-        if (!Array.isArray(global)) global = [];
-        var kept = global.filter(function(x){
-          var k = String(x || '').trim().toLowerCase();
-          return k && !brandIds[k];
-        });
-        var merged = kept.concat(_brandGwEnabled || []);
-        // de-dupe
-        var seen = {};
-        merged = merged.filter(function(x){
-          var k = String(x).toLowerCase();
-          if (seen[k]) return false;
-          seen[k] = true;
-          return true;
-        });
-        return apiPost({ action: 'setSetting', key: 'payu_enabled_shops', value: JSON.stringify(merged) });
-      }).then(function(res){
-        if (res && res.ok === false) throw new Error(res.error || 'Save failed');
-        if (msg) msg.textContent = 'Saved · ' + (_brandGwEnabled.length) + ' shop(s) for your brand';
-      }).catch(function(e){
-        if (msg) msg.textContent = 'Save failed: ' + (e && e.message ? e.message : e);
-      });
-    }
-    window.brandGwSave = brandGwSave;
-    function brandGwLoad(){
-      _brandGwAllShops = (typeof _brandShopList !== 'undefined' && Array.isArray(_brandShopList))
-        ? _brandShopList.slice()
-        : ((typeof _shopList !== 'undefined' && Array.isArray(_shopList)) ? _shopList.slice() : []);
-      api({ action: 'getSetting', key: 'payu_enabled_shops' }).then(function(row){
-        var list = [];
-        try { list = JSON.parse(_brandGwSettingVal(row) || '[]'); } catch (e) { list = []; }
-        if (!Array.isArray(list)) list = [];
-        var brandIds = {};
-        (_brandGwAllShops || []).forEach(function(s){
-          var a = String(s.shop_id || '').trim().toLowerCase();
-          var b = String(s.login_username || '').trim().toLowerCase();
-          if (a) brandIds[a] = true;
-          if (b) brandIds[b] = true;
-        });
-        _brandGwEnabled = list.filter(function(x){
-          return brandIds[String(x || '').trim().toLowerCase()];
-        });
-        brandGwRenderChips();
-      }).catch(function(){ brandGwRenderChips(); });
-    }
-    window.brandGwLoad = brandGwLoad;
 
     function closeBrandPaySheet(){
       var sh = document.getElementById('brandPaySheet');
@@ -2008,7 +2100,6 @@
       if (el) el.innerHTML = '<div class="card"><div class="empty-msg">Loading invoices…</div></div>';
       if (sum) sum.textContent = '';
       return loadBrandShops().then(function(){
-        try { brandGwLoad(); } catch (eGw) {}
         // Pull recent customer_orders (invoices live on these rows)
         return api({ action:'getCustomerOrders', limit: 800 }).then(function(list){
           if (!Array.isArray(list)) list = [];

@@ -2181,6 +2181,66 @@ function normalizeProducts(list) {
         });
       }
 
+      // Latest open PayU attempt for a shop / user (status=started|pending)
+      case 'getOpenPaymentAttempt': {
+        var gaUrl = BASE + '/payment_attempts?select=id,txnid,status,amount,shop_id,login_username,error_message,started_at,completed_at' +
+          '&status=in.(started,pending)&order=started_at.desc&limit=1';
+        if (b.txnid) gaUrl += '&txnid=eq.' + encodeURIComponent(String(b.txnid));
+        else if (b.shop_id) gaUrl += '&shop_id=eq.' + encodeURIComponent(String(b.shop_id));
+        else if (b.login_username) gaUrl += '&login_username=eq.' + encodeURIComponent(String(b.login_username).toLowerCase());
+        else return Promise.resolve(null);
+        return fetch(gaUrl, { headers: hdrs() })
+          .then(function(r) { return r.ok ? r.json() : []; })
+          .then(function(rows) { return (Array.isArray(rows) && rows[0]) ? rows[0] : null; })
+          .catch(function() { return null; });
+      }
+
+      // Mark a started PayU attempt abandoned (customer / brand cancel)
+      // Prefer edge payu-cancel-payment (service role). This is a REST fallback.
+      case 'cancelPaymentAttempt': {
+        var cTxn = b.txnid != null ? String(b.txnid).trim() : '';
+        var cShop = b.shop_id != null ? String(b.shop_id).trim() : '';
+        var cUser = b.login_username != null ? String(b.login_username).trim().toLowerCase() : '';
+        var cReason = (b.reason != null ? String(b.reason) : 'Cancelled by user').slice(0, 200);
+        if (!cTxn && !cShop && !cUser) {
+          return Promise.resolve({ ok: false, error: 'Provide txnid, shop_id, or login_username' });
+        }
+        var findUrl = BASE + '/payment_attempts?select=id,txnid,status,shop_id&status=in.(started,pending)&order=started_at.desc&limit=1';
+        if (cTxn) findUrl = BASE + '/payment_attempts?select=id,txnid,status,shop_id&txnid=eq.' + encodeURIComponent(cTxn) + '&limit=1';
+        else if (cShop) findUrl += '&shop_id=eq.' + encodeURIComponent(cShop);
+        else findUrl += '&login_username=eq.' + encodeURIComponent(cUser);
+        return fetch(findUrl, { headers: hdrs() }).then(function(r) {
+          return r.json().then(function(rows) {
+            if (!r.ok) return { ok: false, error: (rows && rows.message) || 'Lookup failed' };
+            var row = Array.isArray(rows) ? rows[0] : null;
+            if (!row) return { ok: true, cancelled: false, message: 'No open payment attempt found' };
+            var st = String(row.status || '').toLowerCase();
+            if (st === 'success') return { ok: false, error: 'Payment already succeeded — cannot cancel', txnid: row.txnid };
+            if (st !== 'started' && st !== 'pending') {
+              return { ok: true, cancelled: false, message: 'Attempt already closed (' + st + ')', txnid: row.txnid, status: st };
+            }
+            var nowIso = new Date().toISOString();
+            return fetch(BASE + '/payment_attempts?id=eq.' + encodeURIComponent(row.id), {
+              method: 'PATCH',
+              headers: hdrs({ Prefer: 'return=representation' }),
+              body: JSON.stringify({
+                status: 'abandoned',
+                error_message: cReason,
+                completed_at: nowIso,
+                updated_at: nowIso
+              })
+            }).then(function(ur) {
+              return ur.json().then(function(uRows) {
+                if (!ur.ok) return { ok: false, error: (uRows && uRows.message) || 'Update failed' };
+                return { ok: true, cancelled: true, txnid: row.txnid, status: 'abandoned' };
+              });
+            });
+          });
+        }).catch(function(e) {
+          return { ok: false, error: String(e && e.message || e) };
+        });
+      }
+
       // Delete draft invoice / challan from app only (does NOT delete in Zoho)
       case 'deleteCustomerOrder': {
         var delId = b.id != null ? b.id : b.order_id;
