@@ -437,10 +437,10 @@ function normalizeProducts(list) {
         }).then(function(r){ return r.ok ? r.json() : []; }).catch(function(){ return []; });
 
       case 'getStaff':
-        // Uses RPC so password column is never sent over the wire
-        return fetch(BASE.replace('/rest/v1','') + '/rest/v1/rpc/get_staff_public', {
-          method: 'POST', headers: hdrs(), body: JSON.stringify({})
-        }).then(function(r){ return r.ok ? r.json() : []; }).catch(function(){ return []; });
+        // Include password so admin can view/share staff logins (same as customer logins)
+        return fetch(BASE + '/staff?select=*&order=name', { headers: hdrs() })
+          .then(function(r){ return r.ok ? r.json() : []; })
+          .catch(function(){ return []; });
 
       case 'driverLogin':
         return fetch(BASE.replace('/rest/v1','') + '/rest/v1/rpc/driver_login', {

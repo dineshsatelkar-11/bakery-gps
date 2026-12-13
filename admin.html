@@ -2428,7 +2428,10 @@
         <div class="lbl">Name *</div>
         <input type="text" id="sm-name" placeholder="e.g. Ravi">
         <div class="lbl">Password *</div>
-        <input type="password" id="sm-password" placeholder="Leave blank to keep current">
+        <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px">
+          <input type="text" id="sm-password" placeholder="Leave blank to keep current" style="margin-bottom:0;flex:1;font-family:monospace">
+          <button type="button" class="btn-sm" onclick="var i=document.getElementById('sm-password');i.type=i.type==='password'?'text':'password'" title="Show / hide" style="flex-shrink:0;background:#f1f5f9;border:1.5px solid #e2e8f0;border-radius:10px;padding:8px 10px;cursor:pointer">👁</button>
+        </div>
         <div class="lbl">Role</div>
         <select id="sm-role" onchange="onStaffRoleChange()">
             <option value="admin">👤 Admin</option>
@@ -10643,16 +10646,25 @@ async function zohoSyncSelectedProducts() {
       if(!allStaffList.length){el.innerHTML='<div style="text-align:center;padding:24px;font-size:13px;color:#64748b;font-family:monospace">No staff users yet.</div>';return;}
      var roleIcon = {super_admin:'👑',admin:'👤',chef:'👨‍🍳',packer:'📦',assistant:'🤝',stock_manager:'🧂',brand_owner:'🏪'};
 var roleLabel = {super_admin:'Super Admin',admin:'Admin',chef:'Bakery Chef',packer:'Packer',assistant:'Assistant',stock_manager:'Stock Manager',brand_owner:'Brand Owner'};
- el.innerHTML = allStaffList.map(function(s){
+      el.innerHTML = allStaffList.map(function(s){
         var tabs = s.role === 'super_admin' ? 'All tabs' : (JSON.parse(s.tabs||'[]').join(', ')||'None');
         var isSelf = (s.name === _staffName);
+        var sid = String(s.id);
+        var pwHtml = s.password
+          ? '<span id="stpw-'+sid+'" style="font-size:12px;font-weight:700;font-family:monospace;filter:blur(4px);cursor:pointer;word-break:break-all" onclick="toggleStaffPwBlur(\''+sid+'\')">'+esc(s.password)+'</span>'+
+            ' <span style="font-size:11px;color:#64748b;cursor:pointer" onclick="toggleStaffPwBlur(\''+sid+'\')">👁</span>'
+          : '<span style="color:#c8382a">— not set —</span>';
         return '<div class="item-card">'+
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">'+
             '<div style="font-size:15px;font-weight:800;color:#1e293b">'+(roleIcon[s.role]||'👤')+' '+esc(s.name)+'</div>'+
             '<span class="badge '+(s.active?'b-ok':'b-miss')+'">'+(s.active?'Active':'Inactive')+'</span>'+
           '</div>'+
-          '<div style="font-size:11px;font-family:monospace;color:#64748b;margin-bottom:8px">'+
+          '<div style="font-size:11px;font-family:monospace;color:#64748b;margin-bottom:6px">'+
             'Role: '+(roleLabel[s.role]||s.role)+'<br>Tabs: '+esc(tabs)+
+          '</div>'+
+          '<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">'+
+            '<span style="font-size:10px;color:#64748b;font-family:monospace;width:56px;flex-shrink:0">PASSWORD</span>'+
+            pwHtml+
           '</div>'+
           (isSelf||s.role==='super_admin'?
             '<div style="font-size:11px;font-family:monospace;color:#64748b">'+
@@ -10665,6 +10677,12 @@ var roleLabel = {super_admin:'Super Admin',admin:'Admin',chef:'Bakery Chef',pack
           )+
         '</div>';
       }).join('');
+    }
+
+    function toggleStaffPwBlur(sid){
+      var el = document.getElementById('stpw-'+sid);
+      if(!el) return;
+      el.style.filter = el.style.filter ? '' : 'blur(4px)';
     }
 
     function _renderTabCheckboxes(selectedTabs){
@@ -10702,13 +10720,14 @@ var roleLabel = {super_admin:'Super Admin',admin:'Admin',chef:'Bakery Chef',pack
       document.getElementById('staffModalTitle').textContent = 'Edit Staff User';
       document.getElementById('sm-id').value = s.id;
       document.getElementById('sm-name').value = s.name || '';
-      document.getElementById('sm-password').value = '';
+      document.getElementById('sm-password').value = s.password || '';
+      document.getElementById('sm-password').placeholder = s.password ? 'Current password (edit to change)' : 'Leave blank to keep current';
       document.getElementById('sm-role').value = s.role || 'admin';
       document.getElementById('sm-active').value = String(s.active !== false);
       document.getElementById('sm-msg').style.display = 'none';
       var tabs = JSON.parse(s.tabs || '[]');
       document.getElementById('sm-brand').value = s.brand || '';
-onStaffRoleChange();
+      onStaffRoleChange();
       document.getElementById('sm-tabs-grid').innerHTML = _renderTabCheckboxes(tabs);
       document.getElementById('staffModal').style.display = 'flex';
     }
