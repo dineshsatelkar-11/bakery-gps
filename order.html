@@ -1919,10 +1919,13 @@
     }
 
     // ── HELPERS ──
-    function tomorrowStr(){
-      var d = new Date(); d.setDate(d.getDate()+1);
-      return d.getFullYear()+'-'+zp(d.getMonth()+1)+'-'+zp(d.getDate());
+    // IST (Asia/Kolkata) calendar — independent of phone timezone/wrong clock
+    function _istYmd(offsetDays){
+      var ms = Date.now() + (5.5 * 60 * 60 * 1000) + ((offsetDays || 0) * 24 * 60 * 60 * 1000);
+      var d = new Date(ms);
+      return d.getUTCFullYear()+'-'+zp(d.getUTCMonth()+1)+'-'+zp(d.getUTCDate());
     }
+    function tomorrowStr(){ return _istYmd(1); }
     function zp(n){ return String(n).padStart(2,'0'); }
     function fmtDate(s){ var d=new Date(s+'T00:00:00'); return d.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'short',year:'numeric'}); }
 
@@ -3202,10 +3205,7 @@ function loadHistory(section){
     }
 
     // ── HELPERS ──
-    function todayStr(){
-      var d=new Date();
-      return d.getFullYear()+'-'+zp(d.getMonth()+1)+'-'+zp(d.getDate());
-    }
+    function todayStr(){ return _istYmd(0); }
 
     // ── TRACK DELIVERY ──
     function loadTrack(){

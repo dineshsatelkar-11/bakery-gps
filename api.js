@@ -253,6 +253,19 @@ function normalizeProducts(list) {
     });
   }
 
+  // ── IST calendar dates (Asia/Kolkata) ───────────────────────────────────────
+  // Customer phones with wrong clock/timezone were saving delivery_date as
+  // "today" instead of bakery tomorrow. Always derive from UTC + IST, never
+  // from the device's local calendar.
+  function _pad2(n) { return String(n).padStart(2, '0'); }
+  function _istYmd(offsetDays) {
+    var ms = Date.now() + (5.5 * 60 * 60 * 1000) + ((offsetDays || 0) * 24 * 60 * 60 * 1000);
+    var d = new Date(ms);
+    return d.getUTCFullYear() + '-' + _pad2(d.getUTCMonth() + 1) + '-' + _pad2(d.getUTCDate());
+  }
+  function _istTodayStr() { return _istYmd(0); }
+  function _istTomorrowStr() { return _istYmd(1); }
+
   // Global order window (admin Notify → Open/Close Orders). Missing setting = open (matches client).
   function _checkOrdersOpen() {
     return sbGet('settings', { key: 'order_enabled' }).then(function(rows) {
@@ -1279,9 +1292,14 @@ function normalizeProducts(list) {
                if (adminPlaced && note && note.indexOf('admin') < 0) {
                  // keep existing note; admin note often already set by UI
                }
+               // Customers always order for bakery "tomorrow" in IST.
+               // Ignore client delivery_date when not admin (wrong phone date → same-day bug).
+               var forcedDate = adminPlaced
+                 ? (b.delivery_date || _istTomorrowStr())
+                 : _istTomorrowStr();
                var rowBody = {
                  shop_id: b.shop_id, shop_name: b.shop_name,
-                 delivery_date: b.delivery_date,
+                 delivery_date: forcedDate,
                  items: b.items, qty: b.qty, item_ids: b.item_ids || '',
                  note: note,
                  status: st,
@@ -1291,7 +1309,7 @@ function normalizeProducts(list) {
                // instead of inserting a second row (fixes hung-UI double-submit from another device).
                // Active pipeline rows (approved/kitchen/packaging/dispatched) block a new place.
                var findUrl = BASE + '/customer_orders?shop_id=eq.' + encodeURIComponent(b.shop_id) +
-                 '&delivery_date=eq.' + encodeURIComponent(b.delivery_date) +
+                 '&delivery_date=eq.' + encodeURIComponent(forcedDate) +
                  '&select=id,status&order=created_at.desc&limit=20';
                return fetch(findUrl, { headers: hdrs() })
                  .then(function(r){ return r.ok ? r.json() : []; })
@@ -1359,7 +1377,10 @@ function normalizeProducts(list) {
       // Customer marks "no order" for a delivery date (explicit skip)
       case 'markNoOrder': {
         var noShop = b.shop_id;
-        var noDate = b.delivery_date;
+        // Force IST tomorrow for customers so wrong phone date cannot mark the wrong day
+        var noAdmin = b.admin_placed === true || b.admin_placed === 'true' ||
+          b.bypass_order_window === true || b.bypass_order_window === 'true';
+        var noDate = noAdmin ? (b.delivery_date || _istTomorrowStr()) : _istTomorrowStr();
         var noName = b.shop_name || '';
         if (!noShop || !noDate) return Promise.resolve({ ok: false, error: 'shop_id and delivery_date required' });
         // Prefer update existing row for that shop+date; else insert
