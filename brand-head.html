@@ -542,16 +542,18 @@
         <div id="bpsDocs" style="font-size:11px;color:#64748b;margin-top:6px;line-height:1.45;text-align:left"></div>
       </div>
 
-      <!-- PayU gateway — shop-wise -->
+      <!-- PayU gateway — shop-wise (when enabled, older QR / request path is hidden) -->
       <div id="bpsPayUBox" style="margin-bottom:12px">
         <button type="button" id="bpsPayUBtn" onclick="startBrandPayUPayment()" style="width:100%;padding:15px 16px;border:none;border-radius:14px;background:linear-gradient(135deg,#4f46e5 0%,#7c3aed 55%,#a855f7 100%);color:#fff;font-weight:900;font-size:15px;cursor:pointer;box-shadow:0 8px 20px rgba(79,70,229,.25);display:flex;align-items:center;justify-content:center;gap:8px">
           <span>₹</span><span id="bpsPayULabel">Pay with PayU</span>
         </button>
         <button type="button" id="bpsPayUCancelBtn" onclick="cancelBrandPayUAttempt()" style="display:none;width:100%;margin-top:8px;padding:12px 14px;border-radius:12px;border:1.5px solid #fca5a5;background:#fff5f5;color:#b91c1c;font-weight:800;font-size:13px;cursor:pointer">Cancel payment &amp; try again</button>
         <div id="bpsPayUMsg" style="display:none;margin-top:8px;font-size:12px;font-weight:700;text-align:center;line-height:1.4"></div>
-        <div style="text-align:center;font-size:11px;color:#94a3b8;margin:10px 0 2px">or pay offline</div>
+        <div id="bpsOrOffline" style="text-align:center;font-size:11px;color:#94a3b8;margin:10px 0 2px">or pay offline</div>
       </div>
 
+      <!-- Offline path: UPI QR + screenshot request (hidden when PayU enabled for this shop) -->
+      <div id="bpsOfflineBox">
       <!-- UPI QR (same idea as customer Pay) -->
       <div id="bpsUpiBox" style="display:none;background:#fff;border:1.5px solid #c8e6c9;border-radius:14px;padding:14px;margin-bottom:12px;text-align:center">
         <div style="font-size:12px;font-weight:800;color:#1a5a38;margin-bottom:8px">Pay with UPI</div>
@@ -598,6 +600,7 @@
       <div id="bpsMsg" style="display:none;margin-bottom:10px" class="msg in"></div>
 
       <button type="button" id="bpsRequestBtn" class="shop-save" style="background:#1e293b;margin-bottom:8px" onclick="confirmBrandPay('request')">📨 Send payment request to HQ</button>
+      </div>
       <button type="button" onclick="closeBrandPaySheet()" style="width:100%;padding:12px;border:1.5px solid #e2e8f0;border-radius:12px;background:#fff;color:#475569;font-size:13px;font-weight:800;cursor:pointer">Cancel</button>
     </div>
   </div>
@@ -1072,22 +1075,36 @@
       var payuBox = document.getElementById('bpsPayUBox');
       var payuMsg = document.getElementById('bpsPayUMsg');
       var payuCancel = document.getElementById('bpsPayUCancelBtn');
+      var offlineBox = document.getElementById('bpsOfflineBox');
+      var orOffline = document.getElementById('bpsOrOffline');
       if (payuMsg) { payuMsg.style.display = 'none'; payuMsg.textContent = ''; }
       if (payuCancel) payuCancel.style.display = 'none';
+      // Hide offline until gate loads (avoid flash of QR when PayU is on)
+      if (offlineBox) offlineBox.style.display = 'none';
+      if (orOffline) orOffline.style.display = 'none';
       _brandLoadPayuEnabled().then(function(){
         var enabled = _brandPayuIsEnabled(_brandPayShopId);
         if (payuBox) payuBox.style.display = enabled ? '' : 'none';
+        // PayU-enabled shop → gateway only (no QR / screenshot / send-request), same as customer app
+        if (offlineBox) offlineBox.style.display = enabled ? 'none' : '';
+        if (orOffline) orOffline.style.display = enabled ? 'none' : '';
+        if (sub) {
+          sub.textContent = enabled
+            ? (shopName + (docs.length > 1 ? (' · ' + docs.length + ' docs') : '') + ' · PayU')
+            : (shopName + (docs.length > 1 ? (' · ' + docs.length + ' docs') : '') + ' · UPI · screenshot · HQ confirms');
+        }
         if (payuBtn) {
           payuBtn.disabled = !enabled || !(_brandPayTotal > 0);
           payuBtn.style.opacity = (enabled && _brandPayTotal > 0) ? '1' : '0.55';
-          if (!enabled && payuMsg) {
-            payuMsg.style.display = 'block';
-            payuMsg.style.color = '#c8382a';
-            payuMsg.textContent = 'PayU not enabled for this shop (HQ must enable it).';
-          }
         }
         if (enabled) {
           try { _brandRefreshOpenPayU(); } catch (eOpen) {}
+        } else {
+          loadBrandUpiSettings().then(function(){
+            renderBrandPayQr(_brandPayTotal);
+          }).catch(function(){
+            renderBrandPayQr(_brandPayTotal);
+          });
         }
       });
       var ref = document.getElementById('bpsRef');
@@ -1103,11 +1120,6 @@
       var sh = document.getElementById('brandPaySheet');
       if (sh) { sh.classList.add('open'); sh.style.display = 'flex'; }
       document.body.classList.add('modal-open');
-      loadBrandUpiSettings().then(function(){
-        renderBrandPayQr(_brandPayTotal);
-      }).catch(function(){
-        renderBrandPayQr(_brandPayTotal);
-      });
     }
     window.openBrandPaySheet = openBrandPaySheet;
     function openBrandPaySheetForShop(shopId){
@@ -1134,9 +1146,22 @@
     window.openBrandPaySheetForShop = openBrandPaySheetForShop;
 
 
-    // ── PayU enable gate (read-only for brand admin) ──
-    var _brandPayuEnabledCache = null;
+    // ── PayU enable gate (read-only for brand admin; mirrors payu-rollout.js) ──
+    var _brandPayuEnabledCache = null; // array of enabled shop ids / usernames
+    var _brandPayuOpenAll = false;
+    function _brandSettingRaw(row){
+      if (!row) return '';
+      if (Array.isArray(row)) return row[0] ? String(row[0].value || '') : '';
+      return String(row.value || '');
+    }
     function _brandPayuIsEnabled(shopId){
+      if (_brandPayuOpenAll) return true;
+      try {
+        if (typeof CONFIG !== 'undefined') {
+          if (CONFIG.PAYU_OPEN === true || CONFIG.PAYU_OPEN === 1 || CONFIG.PAYU_OPEN === '1') return true;
+          if (String(CONFIG.PAYU_MODE || '').toLowerCase() === 'live') return true;
+        }
+      } catch (eC) {}
       shopId = String(shopId || '').trim().toLowerCase();
       if (!shopId) return false;
       var list = _brandPayuEnabledCache || [];
@@ -1144,18 +1169,19 @@
     }
     function _brandLoadPayuEnabled(){
       if (_brandPayuEnabledCache !== null) return Promise.resolve(_brandPayuEnabledCache);
-      return api({ action: 'getSetting', key: 'payu_enabled_shops' }).then(function(row){
-        var raw = '';
-        if (row) {
-          if (Array.isArray(row)) raw = row[0] ? String(row[0].value || '') : '';
-          else raw = String(row.value || '');
-        }
+      return Promise.all([
+        api({ action: 'getSetting', key: 'payu_open_to_all' }).catch(function(){ return null; }),
+        api({ action: 'getSetting', key: 'payu_enabled_shops' }).catch(function(){ return null; })
+      ]).then(function(res){
+        var open = String(_brandSettingRaw(res[0]) || '').toLowerCase();
+        _brandPayuOpenAll = (open === 'true' || open === '1' || open === 'yes');
         var list = [];
-        try { list = JSON.parse(raw || '[]'); } catch (e) { list = []; }
+        try { list = JSON.parse(_brandSettingRaw(res[1]) || '[]'); } catch (e) { list = []; }
         if (!Array.isArray(list)) list = [];
         _brandPayuEnabledCache = list.map(function(x){ return String(x).trim().toLowerCase(); }).filter(Boolean);
         return _brandPayuEnabledCache;
       }).catch(function(){
+        _brandPayuOpenAll = false;
         _brandPayuEnabledCache = [];
         return _brandPayuEnabledCache;
       });
