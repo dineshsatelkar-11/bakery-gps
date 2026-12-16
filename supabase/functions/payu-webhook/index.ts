@@ -1,1 +1,1 @@
-PLACEHOLDER_WILL_BE_REPLACED
+$(cat /tmp/payu-webhook-index.ts)
