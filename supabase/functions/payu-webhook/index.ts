@@ -876,6 +876,7 @@ Deno.serve(async (req) => {
 
   // Admin web push (same channel as new orders: shop_ids ["admin"])
   // Device vibrates / plays system alert via service worker showNotification
+  // Try clever-function first (production order alerts), then send-customer-push fallback.
   try {
     const shopLabel = String(list[0].shop_name || shopId || "Shop")
       .replace(/\s+/g, " ")
@@ -889,42 +890,149 @@ Deno.serve(async (req) => {
     if (list.length > 1) adminMsg += " (" + list.length + " inv)";
     if (adminMsg.length > 100) adminMsg = adminMsg.slice(0, 99) + "…";
 
-    const pushUrl =
-      (Deno.env.get("SUPABASE_URL") || supabaseUrl || "").replace(/\/$/, "") +
-      "/functions/v1/clever-function";
+    const baseUrl = (Deno.env.get("SUPABASE_URL") || supabaseUrl || "").replace(
+      /\/$/,
+      "",
+    );
     const pushKey =
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ||
       Deno.env.get("SUPABASE_ANON_KEY") ||
       "";
-    if (pushUrl && pushKey) {
-      const pushRes = await fetch(pushUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + pushKey,
-          apikey: pushKey,
-        },
-        body: JSON.stringify({
-          shop_ids: ["admin"],
-          message: adminMsg,
-          // Compact keys understood by sw.js — open admin payments desk
-          t: "💳 PayU payment",
-          m: adminMsg,
-          g: "ibcab-admin-pay",
-          u: "/admin-payments",
-        }),
-      });
-      if (!pushRes.ok) {
-        const txt = await pushRes.text().catch(() => "");
-        console.warn(
-          "[payu-webhook] admin push HTTP",
-          pushRes.status,
-          txt.slice(0, 120),
-        );
+    // Same minimal body as working new-order admin pushes, plus optional title/tag/url
+    const pushBody = {
+      shop_ids: ["admin"],
+      message: adminMsg,
+      t: "Payment — IBCAB",
+      title: "Payment — IBCAB",
+      m: adminMsg,
+      g: "ibcab-admin-pay",
+      tag: "ibcab-admin-pay",
+      u: "/admin-payments",
+      url: "/admin-payments",
+    };
+    if (baseUrl && pushKey) {
+      const headers = {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + pushKey,
+        apikey: pushKey,
+      };
+      const endpoints = [
+        baseUrl + "/functions/v1/clever-function",
+        baseUrl + "/functions/v1/send-customer-push",
+      ];
+      let pushed = false;
+      for (const pushUrl of endpoints) {
+        try {
+          const pushRes = await fetch(pushUrl, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(pushBody),
+          });
+          const txt = await pushRes.text().catch(() => "");
+          if (pushRes.ok) {
+            pushed = true;
+            console.log(
+              "[payu-webhook] admin push ok via",
+              pushUrl.split("/").pop(),
+              txt.slice(0, 80),
+            );
+            break;
+          }
+          console.warn(
+            "[payu-webhook] admin push HTTP",
+            pushUrl.split("/").pop(),
+            pushRes.status,
+            txt.slice(0, 120),
+          );
+        } catch (eOne) {
+          console.warn(
+            "[payu-webhook] admin push error",
+            pushUrl.split("/").pop(),
+            eOne,
+          );
+        }
       }
+      if (!pushed) {
+        console.warn("[payu-webhook] admin push: both endpoints failed");
+      }
+    } else {
+      console.warn("[payu-webhook] admin push skipped: missing URL or key");
     }
   } catch (ePush) {
     console.warn("[payu-webhook] admin push failed", ePush);
+  }
+
+  // Auto-unblock shop on successful PayU (order_blocked_shops)
+  try {
+    const sidRaw = String(list[0].shop_id || shopId || "").trim();
+    const loginRaw = String(loginUser || list[0].login_username || "").trim();
+    if (sidRaw || loginRaw) {
+      const { data: setRows } = await sb
+        .from("settings")
+        .select("key, value")
+        .eq("key", "order_blocked_shops")
+        .limit(1);
+      const row = Array.isArray(setRows) ? setRows[0] : null;
+      let blocked: string[] = [];
+      try {
+        const v = row?.value;
+        blocked = Array.isArray(v)
+          ? v.map(String)
+          : JSON.parse(String(v || "[]"));
+      } catch (_) {
+        blocked = [];
+      }
+      if (!Array.isArray(blocked)) blocked = [];
+      const aliases = [sidRaw, loginRaw]
+        .filter(Boolean)
+        .map((s) => String(s).trim())
+        .filter(Boolean);
+      const before = blocked.length;
+      const next = blocked.filter((id) => {
+        const s = String(id || "").trim();
+        if (!s) return false;
+        return !aliases.some(
+          (a) => a.toLowerCase() === s.toLowerCase(),
+        );
+      });
+      if (next.length !== before) {
+        await sb.from("settings").upsert(
+          {
+            key: "order_blocked_shops",
+            value: JSON.stringify(next),
+            updated_at: now,
+          },
+          { onConflict: "key" },
+        );
+        try {
+          await sb.from("payment_requests").insert({
+            shop_id: sidRaw || null,
+            shop_name: list[0].shop_name || null,
+            order_ids: numericIds.length ? numericIds : ids,
+            amount: Number.isFinite(amountNum) ? amountNum : null,
+            status: "approved",
+            customer_note:
+              "AUTO-UNBLOCKED after PayU success · txn " + (txnid || ref),
+            payment_ref: ref,
+            payment_txn_id: txnIdStore,
+            requested_at: now,
+            requested_by: "payu-webhook-auto-unblock",
+            resolved_at: now,
+            resolved_by: "payu-webhook",
+          });
+        } catch (_) { /* ignore */ }
+        console.log(
+          "[payu-webhook] auto-unblocked",
+          aliases.join(","),
+          "blocked",
+          before,
+          "→",
+          next.length,
+        );
+      }
+    }
+  } catch (eUnblock) {
+    console.warn("[payu-webhook] auto-unblock failed", eUnblock);
   }
 
   // ── Phase B: Zoho customer payment ───────────────────────────────────

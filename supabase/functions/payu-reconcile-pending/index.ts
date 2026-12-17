@@ -221,7 +221,82 @@ async function markInvoicesPaid(
     console.warn("[payu-reconcile] customer notify", e);
   }
 
-  // Admin push (best-effort, same channel as webhook)
+  // Auto-unblock shop on successful PayU (same as webhook)
+  try {
+    const sidRaw = String(list[0].shop_id || shopId || "").trim();
+    const loginRaw = String(
+      attempt.login_username || list[0].login_username || "",
+    ).trim();
+    if (sidRaw || loginRaw) {
+      const { data: setRows } = await sb
+        .from("settings")
+        .select("key, value")
+        .eq("key", "order_blocked_shops")
+        .limit(1);
+      const row = Array.isArray(setRows) ? setRows[0] : null;
+      let blocked: string[] = [];
+      try {
+        const v = row?.value;
+        blocked = Array.isArray(v)
+          ? v.map(String)
+          : JSON.parse(String(v || "[]"));
+      } catch (_) {
+        blocked = [];
+      }
+      if (!Array.isArray(blocked)) blocked = [];
+      const aliases = [sidRaw, loginRaw]
+        .filter(Boolean)
+        .map((s) => String(s).trim())
+        .filter(Boolean);
+      const before = blocked.length;
+      const next = blocked.filter((id) => {
+        const s = String(id || "").trim();
+        if (!s) return false;
+        return !aliases.some((a) => a.toLowerCase() === s.toLowerCase());
+      });
+      if (next.length !== before) {
+        await sb.from("settings").upsert(
+          {
+            key: "order_blocked_shops",
+            value: JSON.stringify(next),
+            updated_at: now,
+          },
+          { onConflict: "key" },
+        );
+        try {
+          const numericIds = list
+            .map((r: { id: number }) => Number(r.id))
+            .filter((n: number) => Number.isFinite(n));
+          await sb.from("payment_requests").insert({
+            shop_id: sidRaw || null,
+            shop_name: list[0].shop_name || attempt.shop_name || null,
+            order_ids: numericIds.length ? numericIds : null,
+            amount: Number.isFinite(amountNum) ? amountNum : null,
+            status: "approved",
+            customer_note:
+              "AUTO-UNBLOCKED after PayU reconcile · txn " + (txnid || ref),
+            payment_ref: ref,
+            payment_txn_id: txnIdStore,
+            requested_at: now,
+            requested_by: "payu-reconcile-auto-unblock",
+            resolved_at: now,
+            resolved_by: source,
+          });
+        } catch (_) { /* ignore */ }
+        console.log(
+          "[payu-reconcile] auto-unblocked",
+          aliases.join(","),
+          before,
+          "→",
+          next.length,
+        );
+      }
+    }
+  } catch (eUnblock) {
+    console.warn("[payu-reconcile] auto-unblock failed", eUnblock);
+  }
+
+  // Admin push (best-effort) — clever-function then send-customer-push
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -235,23 +310,43 @@ async function markInvoicesPaid(
     );
     let adminMsg = "PayU paid: " + shopLabel + " · ₹" + amtLabel + " (reconcile)";
     if (adminMsg.length > 100) adminMsg = adminMsg.slice(0, 99) + "…";
-    const pushUrl =
-      supabaseUrl.replace(/\/$/, "") + "/functions/v1/clever-function";
-    await fetch(pushUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + serviceKey,
-        apikey: serviceKey,
-      },
-      body: JSON.stringify({
-        shop_ids: ["admin"],
-        message: adminMsg,
-        title: "💳 PayU payment",
-        tag: "payu-paid",
-        url: "/admin-payments",
-      }),
-    }).catch(() => null);
+    const baseUrl = supabaseUrl.replace(/\/$/, "");
+    const pushBody = {
+      shop_ids: ["admin"],
+      message: adminMsg,
+      t: "Payment — IBCAB",
+      title: "Payment — IBCAB",
+      m: adminMsg,
+      g: "ibcab-admin-pay",
+      tag: "ibcab-admin-pay",
+      u: "/admin-payments",
+      url: "/admin-payments",
+    };
+    const headers = {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + serviceKey,
+      apikey: serviceKey,
+    };
+    for (const name of ["clever-function", "send-customer-push"]) {
+      try {
+        const pushRes = await fetch(baseUrl + "/functions/v1/" + name, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(pushBody),
+        });
+        if (pushRes.ok) {
+          console.log("[payu-reconcile] admin push ok via", name);
+          break;
+        }
+        console.warn(
+          "[payu-reconcile] admin push HTTP",
+          name,
+          pushRes.status,
+        );
+      } catch (eOne) {
+        console.warn("[payu-reconcile] admin push error", name, eOne);
+      }
+    }
   } catch (e) {
     console.warn("[payu-reconcile] admin push", e);
   }
