@@ -685,7 +685,7 @@
                 <div id="payuAmtLbl" style="display:none">₹0</div>
                 <div id="payuMsg" style="display:none;margin-top:10px;font-size:12px;font-weight:700;line-height:1.4;text-align:center"></div>
             </div>
-            <button type="button" class="btn" id="payRequestBtn" style="width:100%;background:#0f172a;color:#fff;font-weight:800;padding:14px;margin-bottom:10px;border:none;border-radius:14px;font-size:14px" onclick="openPayRequestSheet()">Send payment request</button>
+            <button type="button" class="btn" id="payRequestBtn" style="display:none;width:100%;background:#0f172a;color:#fff;font-weight:800;padding:14px;margin-bottom:10px;border:none;border-radius:14px;font-size:14px" onclick="openPayRequestSheet()">Send payment request</button>
             <div id="payStatusPoll" style="display:none;margin-bottom:10px;padding:12px;border-radius:12px;border:1.5px solid #90caf9;background:#e3f2fd">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
                     <div style="flex:1;min-width:0">
@@ -4936,15 +4936,8 @@ function _payUnpaidTotal(){
     // ── PayU Hosted Checkout ─────────────────────────────────────────────
     // Client gate: demo xyz111, or CONFIG.PAYU_OPEN / PAYU_MODE=live (server still enforces).
     function _canUsePayU(){
-      if (!session) return false;
-      try {
-        if (typeof CONFIG !== 'undefined') {
-          if (CONFIG.PAYU_OPEN === true || CONFIG.PAYU_OPEN === 1 || CONFIG.PAYU_OPEN === '1') return true;
-          if (String(CONFIG.PAYU_MODE || '').toLowerCase() === 'live') return true;
-        }
-      } catch (eC) {}
-      var u = String(session.login_username || session.username || '').trim().toLowerCase();
-      return u === 'xyz111';
+      // PayU is now enabled for all customers.
+      return !!session;
     }
     function _isPayUDemoCustomer(){ return _canUsePayU(); }
 

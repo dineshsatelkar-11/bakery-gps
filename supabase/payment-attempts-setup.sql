@@ -48,3 +48,8 @@ COMMENT ON COLUMN payment_attempts.mihpayid IS 'PayU mihpayid when paid';
 -- UPDATE payment_attempts
 -- SET status = 'abandoned', updated_at = now(), completed_at = coalesce(completed_at, now())
 -- WHERE status = 'started' AND started_at < now() - interval '2 hours';
+--
+-- Preferred: edge function payu-reconcile-pending calls PayU verify_payment,
+-- marks success (and invoices paid) or failed/abandoned. Admin Transactions
+-- tab has "Check pending with PayU". Optional cron every 15–20 min:
+--   POST /functions/v1/payu-reconcile-pending  body: { "min_age_minutes": 15 }

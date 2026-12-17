@@ -1,11 +1,8 @@
 /**
- * PayU phased rollout + transaction UI
- * Include after api.js on order.html and admin-payments.html:
- *   <script src="payu-rollout.js"></script>
- *
- * Settings keys (settings table):
- *   payu_open_to_all   = true | false
- *   payu_enabled_shops = JSON array of shop_id / login_username
+ * PayU — open to all customers.
+ * Recent payments from payment_attempts.
+ * Admin Payments tab 💳 Transactions shows txn list only (enable UI removed).
+ * Include after api.js on order.html and admin-payments.html.
  */
 (function () {
   function settingVal(row) {
@@ -38,22 +35,8 @@
   }
 
   function canUse() {
-    if (typeof session === 'undefined' || !session) return false;
-    try {
-      if (typeof CONFIG !== 'undefined') {
-        if (CONFIG.PAYU_OPEN === true || CONFIG.PAYU_OPEN === 1 || CONFIG.PAYU_OPEN === '1') return true;
-        if (String(CONFIG.PAYU_MODE || '').toLowerCase() === 'live') return true;
-      }
-    } catch (e) {}
-    if (gate.openAll) return true;
-    var u = String(session.login_username || session.username || '').trim().toLowerCase();
-    var sid = String(session.shop_id || '').trim().toLowerCase();
-    var cid = String(session.customer_id || '').trim().toLowerCase();
-    if (u === 'xyz111') return true;
-    if (u && gate.shops.indexOf(u) >= 0) return true;
-    if (sid && gate.shops.indexOf(sid) >= 0) return true;
-    if (cid && gate.shops.indexOf(cid) >= 0) return true;
-    return false;
+    // PayU is now enabled for all customers.
+    return true;
   }
 
   function esc(s) {
@@ -154,20 +137,6 @@
       '<div style="font-size:13px;font-weight:900;color:#4a2f14;margin-bottom:6px">💳 PayU transactions</div>' +
       '<div style="font-size:11px;color:#8a7a6a;margin-bottom:10px;line-height:1.45">Filter by status and shop. Each row shows how many invoices were in that payment.</div>' +
       '<div class="card" style="padding:12px;margin-bottom:10px">' +
-        '<div style="font-size:12px;font-weight:900;color:#4a2f14;margin-bottom:6px">Enable PayU for customers</div>' +
-        '<label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;margin-bottom:8px">' +
-          '<input type="checkbox" id="payu-open-all" style="width:18px;height:18px"> Enable for all customers' +
-        '</label>' +
-        '<div style="font-size:11px;color:#8a7a6a;margin-bottom:6px">Search and select shops to enable (pilot). Selected shops are listed below.</div>' +
-        '<input type="search" id="payu-shop-search" placeholder="Search shop name / username / id…" style="width:100%;padding:9px 10px;border:1.5px solid #e8dfd2;border-radius:10px;font-size:13px;box-sizing:border-box;margin-bottom:6px">' +
-        '<div id="payu-shop-results" style="max-height:160px;overflow:auto;border:1px solid #f0e8dc;border-radius:10px;display:none;background:#fff"></div>' +
-        '<div id="payu-enabled-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"></div>' +
-        '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
-          '<button type="button" class="btn-sm" style="background:#4a2f14;color:#fff;padding:8px 12px;border:none;border-radius:8px;font-weight:800" onclick="window._payuSaveEnable()">Save</button>' +
-        '</div>' +
-        '<div id="payu-enable-msg" style="font-size:11px;margin-top:6px;font-family:monospace;color:#8a7a6a"></div>' +
-      '</div>' +
-      '<div class="card" style="padding:12px;margin-bottom:10px">' +
         '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px" id="payu-date-chips">' +
           '<button type="button" class="btn-sm payu-date-chip on" data-period="today" style="padding:8px 12px;border-radius:20px;font-size:11px;font-weight:800;border:1.5px solid #a5d6a7;background:#e8f5e9;color:#1a5a38">Today</button>' +
           '<button type="button" class="btn-sm payu-date-chip" data-period="7d" style="padding:8px 12px;border-radius:20px;font-size:11px;font-weight:800;border:1.5px solid #e8dfd2;background:#fff;color:#4a2f14">Last 7 days</button>' +
@@ -194,7 +163,9 @@
             '<input type="search" id="payu-filter-shop" placeholder="Shop name / id…" style="width:100%;padding:9px 10px;border:1.5px solid #e8dfd2;border-radius:10px;font-size:13px;box-sizing:border-box">' +
           '</div>' +
           '<button type="button" class="btn-sm btn-grey" style="padding:10px 12px" onclick="window._payuLoadTxns()">↻ Refresh</button>' +
+          '<button type="button" class="btn-sm" id="payu-reconcile-btn" style="padding:10px 12px;background:#1a5a38;color:#fff;border:none;border-radius:10px;font-weight:800" onclick="window._payuReconcilePending()">⟳ Check pending with PayU</button>' +
         '</div>' +
+        '<div id="payu-reconcile-out" style="margin-top:8px;font-size:12px;line-height:1.45;color:#4a2f14;display:none"></div>' +
         '<div id="payu-txn-total" style="margin-top:10px;font-size:13px;font-weight:800;color:#4a2f14"></div>' +
       '</div>' +
       '<div id="payu-txn-list"><div style="text-align:center;padding:16px;color:#8a7a6a;font-size:12px">Open tab to load…</div></div>';
@@ -289,34 +260,9 @@
     if (shEl) shEl.addEventListener('input', function () { window._payuRenderTxns(); });
     paintDateChips();
 
-    window._payuSaveEnable = function () {
-      var open = !!(document.getElementById('payu-open-all') || {}).checked;
-      var list = (window._payuEnabled || []).slice();
-      var msg = document.getElementById('payu-enable-msg');
-      Promise.all([
-        apiPost({ action: 'setSetting', key: 'payu_open_to_all', value: open ? 'true' : 'false' }),
-        apiPost({ action: 'setSetting', key: 'payu_enabled_shops', value: JSON.stringify(list) })
-      ]).then(function () {
-        if (msg) msg.textContent = 'Saved. Open to all: ' + (open ? 'ON' : 'off') + '. Selected: ' + list.length;
-        gate.loaded = false;
-        loadGate();
-      }).catch(function (e) {
-        if (msg) msg.textContent = 'Save failed: ' + (e && e.message ? e.message : e);
-      });
-    };
-
-    window._payuLoadEnable = function () {
-      var loadShops = (typeof api === 'function')
-        ? api({ action: 'getShops' }).catch(function () { return []; })
-        : Promise.resolve([]);
-      Promise.all([loadGate(), loadShops]).then(function (res) {
-        window._payuShops = Array.isArray(res[1]) ? res[1] : [];
-        window._payuEnabled = (gate.shops || []).slice();
-        var cb = document.getElementById('payu-open-all');
-        if (cb) cb.checked = !!gate.openAll;
-        paintChips();
-      });
-    };
+    // Enable UI removed — PayU is open to all customers.
+    window._payuSaveEnable = function () {};
+    window._payuLoadEnable = function () {};
 
     window._payuAllTxns = [];
     function fetchTxns(attempt) {
@@ -355,6 +301,54 @@
         var msg = e && e.message ? e.message : String(e);
         listEl.innerHTML = '<div style="color:#c8382a;font-size:12px;padding:12px;line-height:1.45">Could not load transactions.<br>' +
           esc(msg) + '<br><button type="button" class="btn-sm btn-grey" style="margin-top:8px;padding:8px 12px" onclick="window._payuLoadTxns()">↻ Retry</button></div>';
+      });
+    };
+
+    /** Call PayU verify_payment for stuck started/pending rows and update DB. */
+    window._payuReconcilePending = function () {
+      var out = document.getElementById('payu-reconcile-out');
+      var btn = document.getElementById('payu-reconcile-btn');
+      if (!out || typeof CONFIG === 'undefined') return;
+      out.style.display = 'block';
+      out.style.color = '#4a2f14';
+      out.textContent = 'Checking pending attempts with PayU…';
+      if (btn) { btn.disabled = true; btn.style.opacity = '0.7'; }
+      var url = (CONFIG.SUPABASE_URL || '').replace(/\/$/, '') + '/functions/v1/payu-reconcile-pending';
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: CONFIG.SUPABASE_ANON_KEY,
+          Authorization: 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
+        },
+        body: JSON.stringify({ min_age_minutes: 10, max_age_hours: 48, limit: 40 })
+      }).then(function (r) {
+        return r.text().then(function (txt) {
+          var data = null;
+          try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
+          if (!r.ok) {
+            var msg = (data && (data.error || data.message)) || ('HTTP ' + r.status);
+            throw new Error(msg);
+          }
+          return data || {};
+        });
+      }).then(function (data) {
+        var parts = [];
+        parts.push('Checked ' + (data.checked || 0));
+        if (data.success) parts.push(data.success + ' → success');
+        if (data.failed) parts.push(data.failed + ' → failed');
+        if (data.abandoned) parts.push(data.abandoned + ' → abandoned');
+        if (data.still_pending) parts.push(data.still_pending + ' still pending at PayU');
+        if (data.kept_open) parts.push(data.kept_open + ' kept open (not found yet)');
+        if (data.errors) parts.push(data.errors + ' errors');
+        out.style.color = '#1a5a38';
+        out.textContent = parts.join(' · ') || 'Done.';
+        try { window._payuLoadTxns(); } catch (eL) {}
+      }).catch(function (e) {
+        out.style.color = '#c8382a';
+        out.textContent = 'Reconcile failed: ' + (e && e.message ? e.message : String(e));
+      }).finally(function () {
+        if (btn) { btn.disabled = false; btn.style.opacity = '1'; }
       });
     };
 

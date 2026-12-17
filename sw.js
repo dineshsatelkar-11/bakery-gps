@@ -9,12 +9,19 @@ self.addEventListener('push', function(e) {
   var url   = data.u || data.url || '';
   var blob  = (title + ' ' + body + ' ' + tag).toLowerCase();
   if (!url) {
-    if (tag === 'ibcab-admin' || tag === 'a' || /new order|re-approval|waiting for approval/.test(blob))
+    if (tag === 'ibcab-admin-pay' || /payu paid|pay request|payment received/.test(blob))
+      url = '/admin-payments';
+    else if (tag === 'ibcab-admin' || tag === 'a' || /new order|re-approval|waiting for approval/.test(blob))
       url = '/admin';
     else
       url = '/order';
   }
-  if (url === '/admin') tag = 'ibcab-admin';
+  if (url === '/admin' || url === '/admin-payments' || tag.indexOf('ibcab-admin') === 0) {
+    if (tag === 'ibcab' || !tag) tag = 'ibcab-admin';
+  }
+  // Android / supported browsers: vibrate on alert (same feel as new-order push)
+  var vibrate = [200, 100, 200];
+  if (/payu|payment|pay request/.test(blob)) vibrate = [180, 80, 180, 80, 240];
   e.waitUntil(
     self.registration.showNotification(String(title).slice(0, 48), {
       body:  String(body).slice(0, 120),
@@ -23,7 +30,9 @@ self.addEventListener('push', function(e) {
       data:  { u: url },
       tag:   tag,
       renotify: true,
-      silent: false
+      silent: false,
+      vibrate: vibrate,
+      requireInteraction: /payu|new order|pay request/.test(blob)
     })
   );
 });

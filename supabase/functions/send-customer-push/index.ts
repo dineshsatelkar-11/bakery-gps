@@ -13,7 +13,12 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const { shop_ids, message } = await req.json();
+    const bodyIn = await req.json();
+    const shop_ids = bodyIn.shop_ids;
+    const message = bodyIn.message || bodyIn.m || bodyIn.body || '';
+    const titleIn = bodyIn.t || bodyIn.title || '';
+    const tagIn = bodyIn.g || bodyIn.tag || '';
+    const urlIn = bodyIn.u || bodyIn.url || '';
     console.log('[push] shop_ids:', shop_ids, 'message:', message);
 
     if (!shop_ids || !shop_ids.length || !message) {
@@ -59,7 +64,26 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const payload = JSON.stringify({ title: '🥖 Message from bakery', body: message });
+    // Prefer caller title/tag/url (admin PayU / orders); keep bakery default for plain messages
+    const isAdmin = Array.isArray(shop_ids) && shop_ids.map(String).indexOf('admin') >= 0;
+    const title = titleIn
+      || (isAdmin && /payu|payment|pay request/i.test(String(message))
+        ? '💳 Payment — IBCAB'
+        : (isAdmin ? '🛒 IBCAB Admin' : '🥖 Message from bakery'));
+    const tag = tagIn || (isAdmin ? 'ibcab-admin' : 'ibcab');
+    const url = urlIn || (isAdmin
+      ? (/payu|payment|pay request/i.test(String(message)) ? '/admin-payments' : '/admin')
+      : '/order');
+    const payload = JSON.stringify({
+      title: title,
+      body: message,
+      t: title,
+      m: message,
+      g: tag,
+      u: url,
+      tag: tag,
+      url: url,
+    });
 
     const staleEndpoints: string[] = [];
     const results = await Promise.allSettled(

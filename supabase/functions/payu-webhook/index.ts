@@ -874,6 +874,59 @@ Deno.serve(async (req) => {
     console.warn("[payu-webhook] notify failed", e);
   }
 
+  // Admin web push (same channel as new orders: shop_ids ["admin"])
+  // Device vibrates / plays system alert via service worker showNotification
+  try {
+    const shopLabel = String(list[0].shop_name || shopId || "Shop")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 36);
+    const amtLabel = (Number.isFinite(amountNum) ? amountNum : 0).toLocaleString(
+      "en-IN",
+      { maximumFractionDigits: 0 },
+    );
+    let adminMsg = "PayU paid: " + shopLabel + " · ₹" + amtLabel;
+    if (list.length > 1) adminMsg += " (" + list.length + " inv)";
+    if (adminMsg.length > 100) adminMsg = adminMsg.slice(0, 99) + "…";
+
+    const pushUrl =
+      (Deno.env.get("SUPABASE_URL") || supabaseUrl || "").replace(/\/$/, "") +
+      "/functions/v1/clever-function";
+    const pushKey =
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ||
+      Deno.env.get("SUPABASE_ANON_KEY") ||
+      "";
+    if (pushUrl && pushKey) {
+      const pushRes = await fetch(pushUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + pushKey,
+          apikey: pushKey,
+        },
+        body: JSON.stringify({
+          shop_ids: ["admin"],
+          message: adminMsg,
+          // Compact keys understood by sw.js — open admin payments desk
+          t: "💳 PayU payment",
+          m: adminMsg,
+          g: "ibcab-admin-pay",
+          u: "/admin-payments",
+        }),
+      });
+      if (!pushRes.ok) {
+        const txt = await pushRes.text().catch(() => "");
+        console.warn(
+          "[payu-webhook] admin push HTTP",
+          pushRes.status,
+          txt.slice(0, 120),
+        );
+      }
+    }
+  } catch (ePush) {
+    console.warn("[payu-webhook] admin push failed", ePush);
+  }
+
   // ── Phase B: Zoho customer payment ───────────────────────────────────
   let zohoPaymentId = "";
   let zohoError = "";

@@ -501,7 +501,7 @@
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:8px">
         <div style="min-width:0">
           <div style="font-size:15px;font-weight:900;color:#0f172a;letter-spacing:-.2px">Payments</div>
-          <div style="font-size:12px;color:#64748b;line-height:1.45;margin-top:3px">Shop-wise outstanding. Pay via PayU (only for shops enabled by HQ) or send request to HQ.</div>
+          <div style="font-size:12px;color:#64748b;line-height:1.45;margin-top:3px">Shop-wise outstanding. Pay via PayU.</div>
         </div>
         <button class="refresh-btn" onclick="loadInvoices()" title="Refresh">🔄</button>
       </div>
@@ -599,7 +599,7 @@
 
       <div id="bpsMsg" style="display:none;margin-bottom:10px" class="msg in"></div>
 
-      <button type="button" id="bpsRequestBtn" class="shop-save" style="background:#1e293b;margin-bottom:8px" onclick="confirmBrandPay('request')">📨 Send payment request to HQ</button>
+      <button type="button" id="bpsRequestBtn" class="shop-save" style="background:#1e293b;margin-bottom:8px;display:none" onclick="confirmBrandPay('request')">📨 Send payment request to HQ</button>
       </div>
       <button type="button" onclick="closeBrandPaySheet()" style="width:100%;padding:12px;border:1.5px solid #e2e8f0;border-radius:12px;background:#fff;color:#475569;font-size:13px;font-weight:800;cursor:pointer">Cancel</button>
     </div>
@@ -1116,7 +1116,7 @@
       var msg = document.getElementById('bpsMsg');
       if (msg) { msg.style.display = 'none'; msg.textContent = ''; }
       var reqBtn = document.getElementById('bpsRequestBtn');
-      if (reqBtn) { reqBtn.disabled = false; reqBtn.textContent = '📨 Send payment request to HQ'; }
+      if (reqBtn) { reqBtn.style.display = 'none'; reqBtn.disabled = true; }
       var sh = document.getElementById('brandPaySheet');
       if (sh) { sh.classList.add('open'); sh.style.display = 'flex'; }
       document.body.classList.add('modal-open');
@@ -1155,17 +1155,8 @@
       return String(row.value || '');
     }
     function _brandPayuIsEnabled(shopId){
-      if (_brandPayuOpenAll) return true;
-      try {
-        if (typeof CONFIG !== 'undefined') {
-          if (CONFIG.PAYU_OPEN === true || CONFIG.PAYU_OPEN === 1 || CONFIG.PAYU_OPEN === '1') return true;
-          if (String(CONFIG.PAYU_MODE || '').toLowerCase() === 'live') return true;
-        }
-      } catch (eC) {}
-      shopId = String(shopId || '').trim().toLowerCase();
-      if (!shopId) return false;
-      var list = _brandPayuEnabledCache || [];
-      return list.indexOf(shopId) >= 0;
+      // PayU is now enabled for all shops.
+      return true;
     }
     function _brandLoadPayuEnabled(){
       if (_brandPayuEnabledCache !== null) return Promise.resolve(_brandPayuEnabledCache);
