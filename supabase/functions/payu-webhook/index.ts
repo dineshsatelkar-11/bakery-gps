@@ -1028,7 +1028,6 @@ Deno.serve(async (req) => {
           {
             key: "order_blocked_shops",
             value: JSON.stringify(next),
-            updated_at: now,
           },
           { onConflict: "key" },
         );
