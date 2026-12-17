@@ -70,7 +70,7 @@
           var color = ok ? '#1a5a38' : (fail ? '#c8382a' : '#7a4800');
           var bg = ok ? '#e8f5e9' : (fail ? '#fde8e8' : '#fff8e1');
           var label = ok ? 'Success' : (fail ? 'Failed' : 'Pending');
-          var when = r.completed_at || r.started_at || '';
+          var when = r.started_at || '';
           var whenS = when ? new Date(when).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
           var amt = r.amount != null ? Number(r.amount) : 0;
           var ref = r.mihpayid || r.txnid || '';
@@ -139,6 +139,7 @@
       '<div class="card" style="padding:12px;margin-bottom:10px">' +
         '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px" id="payu-date-chips">' +
           '<button type="button" class="btn-sm payu-date-chip on" data-period="today" style="padding:8px 12px;border-radius:20px;font-size:11px;font-weight:800;border:1.5px solid #a5d6a7;background:#e8f5e9;color:#1a5a38">Today</button>' +
+          '<button type="button" class="btn-sm payu-date-chip" data-period="yesterday" style="padding:8px 12px;border-radius:20px;font-size:11px;font-weight:800;border:1.5px solid #e8dfd2;background:#fff;color:#4a2f14">Yesterday</button>' +
           '<button type="button" class="btn-sm payu-date-chip" data-period="7d" style="padding:8px 12px;border-radius:20px;font-size:11px;font-weight:800;border:1.5px solid #e8dfd2;background:#fff;color:#4a2f14">Last 7 days</button>' +
           '<button type="button" class="btn-sm payu-date-chip" data-period="month" style="padding:8px 12px;border-radius:20px;font-size:11px;font-weight:800;border:1.5px solid #e8dfd2;background:#fff;color:#4a2f14">This month</button>' +
           '<button type="button" class="btn-sm payu-date-chip" data-period="all" style="padding:8px 12px;border-radius:20px;font-size:11px;font-weight:800;border:1.5px solid #e8dfd2;background:#fff;color:#4a2f14">All</button>' +
@@ -353,7 +354,9 @@
     };
 
     function txnDay(r) {
-      var when = r.completed_at || r.started_at || r.created_at || '';
+      // Always use started_at (when customer opened PayU). completed_at is when
+      // webhook/reconcile closed the row and can be a later day — must not move the txn date.
+      var when = r.started_at || r.created_at || '';
       if (!when) return '';
       var d = new Date(when);
       if (isNaN(d.getTime())) return '';
@@ -366,6 +369,11 @@
       var d = new Date();
       return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
     }
+    function yesterdayStr() {
+      var d = new Date();
+      d.setDate(d.getDate() - 1);
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
     window._payuRenderTxns = function () {
       var listEl = document.getElementById('payu-txn-list');
       if (!listEl) return;
@@ -374,6 +382,7 @@
       var period = window._payuPeriod || 'today';
       var customDate = String((document.getElementById('payu-filter-date') || {}).value || '');
       var today = todayStr();
+      var yesterday = yesterdayStr();
       var rows = (window._payuAllTxns || []).filter(function (r) {
         var st = String(r.status || 'started').toLowerCase();
         if (statusF === 'started' && st !== 'started' && st !== 'pending') return false;
@@ -384,13 +393,14 @@
         }
         var day = txnDay(r);
         if (period === 'today' && day !== today) return false;
+        if (period === 'yesterday' && day !== yesterday) return false;
         if (period === 'custom' && customDate && day !== customDate) return false;
         if (period === '7d') {
-          var dt = new Date(r.completed_at || r.started_at || 0);
+          var dt = new Date(r.started_at || 0);
           if (isNaN(dt.getTime()) || (Date.now() - dt.getTime()) > 7 * 86400000) return false;
         }
         if (period === 'month') {
-          var dtm = new Date(r.completed_at || r.started_at || 0);
+          var dtm = new Date(r.started_at || 0);
           var now = new Date();
           if (isNaN(dtm.getTime()) || dtm.getMonth() !== now.getMonth() || dtm.getFullYear() !== now.getFullYear()) return false;
         }
@@ -425,7 +435,7 @@
         var st = String(r.status || 'started').toLowerCase();
         var ok = st === 'success';
         var fail = st === 'failed' || st === 'abandoned';
-        var when = r.completed_at || r.started_at || '';
+        var when = r.started_at || '';
         var amt = r.amount != null ? Number(r.amount) : 0;
         var ids = [];
         try { ids = Array.isArray(r.order_ids) ? r.order_ids : (r.order_ids ? JSON.parse(r.order_ids) : []); } catch (e) { ids = []; }
