@@ -516,7 +516,8 @@
 <div class="page" id="pg-pay-queue">
   <div style="font-size:13px;font-weight:900;color:#4a2f14;margin-bottom:6px">📬 Webhook queue</div>
   <div style="font-size:11px;color:#8a7a6a;margin-bottom:10px;line-height:1.45">
-    Zoho webhooks are <b>queued</b> and processed <b>one-by-one</b> (reduces Access Denied). Use <b>Run worker</b> if pending stays high.
+    <b>Zoho → Us only</b> (Zoho called our API). Done = we processed their webhook, not that we pushed to Zoho.<br>
+    PayU payment → Zoho Books payment is a separate call (payu-webhook) and does <b>not</b> appear here.
   </div>
 
   <div id="pay-queue-stats" class="stats-grid" style="margin-bottom:10px"></div>
@@ -6632,7 +6633,26 @@ function payDeskLoadBlockSettings() {
               var fg = stc==='done'?'#1a5a38':(stc==='pending'?'#7a4800':(stc==='processing'?'#1565c0':'#c8382a'));
               var et = String(r.event_type || 'webhook').toLowerCase();
               var docNum = String(r.zoho_doc_number || '').trim();
-              var purpose = 'Zoho ' + (et === 'challan' ? 'Challan' : (et === 'invoice' ? 'Invoice' : et)) + ' update';
+              var src = String(r.source || 'zoho').toLowerCase();
+              // Direction: this queue is inbound (Zoho called us). Outbound (we call Zoho) is not queued here.
+              var direction = (src === 'app' || src === 'payu' || src === 'outbound')
+                ? 'Us → Zoho'
+                : 'Zoho → Us';
+              var cat = 'Invoice update';
+              if (et.indexOf('challan') >= 0) cat = 'Challan update';
+              else if (et.indexOf('payment') >= 0) cat = 'Payment update';
+              else if (et.indexOf('qty') >= 0 || et.indexOf('quantity') >= 0) cat = 'Quantity update';
+              else if (et.indexOf('create') >= 0) cat = 'Invoice created';
+              else if (et === 'invoice') cat = 'Invoice update';
+              // Prefer result details when present
+              var res = r.result && typeof r.result === 'object' ? r.result : null;
+              if (res) {
+                if (res.qty_changed || res.quantity_updated || res.lines_updated) cat = 'Quantity update';
+                else if (res.payment_updated || res.markPaid) cat = 'Payment update';
+                else if (res.created) cat = 'Invoice created';
+                else if (res.status) cat = 'Status: ' + res.status;
+              }
+              var purpose = direction + ' · ' + cat;
               if (docNum) purpose += ' · ' + docNum;
               var when = fmtIst(r.created_at);
               var finished = fmtIst(r.finished_at);
