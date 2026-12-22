@@ -260,6 +260,21 @@
     Filter by brand (default <b>Tea Post</b>). One delivery date at a time.
     <b>Delete</b> = remove from app only (not Zoho) — use if already deleted in Zoho.
   </div>
+  <details class="card" style="margin-bottom:10px;padding:12px">
+    <summary style="font-size:12px;font-weight:800;color:#4a2f14;cursor:pointer">⚙ Invoice PDF settings</summary>
+    <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;font-size:12px">
+      <label>Company name <input id="inv-set-name" style="width:100%;padding:6px;border:1px solid #e8dfd2;border-radius:6px"></label>
+      <label>Address <textarea id="inv-set-address" rows="2" style="width:100%;padding:6px;border:1px solid #e8dfd2;border-radius:6px"></textarea></label>
+      <label>Phone <input id="inv-set-phone" style="width:100%;padding:6px;border:1px solid #e8dfd2;border-radius:6px"></label>
+      <label>Email <input id="inv-set-email" style="width:100%;padding:6px;border:1px solid #e8dfd2;border-radius:6px"></label>
+      <label>GST No <input id="inv-set-gst" style="width:100%;padding:6px;border:1px solid #e8dfd2;border-radius:6px"></label>
+      <label>Payment terms <input id="inv-set-terms-days" placeholder="Net 7" style="width:100%;padding:6px;border:1px solid #e8dfd2;border-radius:6px"></label>
+      <label>Notes <textarea id="inv-set-notes" rows="2" style="width:100%;padding:6px;border:1px solid #e8dfd2;border-radius:6px"></textarea></label>
+      <label>Terms & Conditions <textarea id="inv-set-terms" rows="4" style="width:100%;padding:6px;border:1px solid #e8dfd2;border-radius:6px"></textarea></label>
+      <button type="button" class="btn-sm" style="background:#1a5a38;color:#fff;border:none;padding:8px 12px;border-radius:8px;font-weight:800" onclick="saveInvoiceSettings()">Save invoice settings</button>
+      <div id="inv-set-msg" style="font-size:11px;color:#1a5a38"></div>
+    </div>
+  </details>
   <div class="card" style="margin-bottom:10px;padding:12px">
     <div style="font-size:11px;font-weight:800;color:#8a7a6a;letter-spacing:.3px;margin-bottom:8px">DELIVERY DATE</div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
@@ -568,6 +583,7 @@
     <div id="payInvDetailBody" style="padding:14px 16px 16px;overflow-y:auto;flex:1;min-height:0;-webkit-overflow-scrolling:touch"></div>
     <div id="payInvDetailFooter" style="padding:10px 16px 12px;border-top:1.5px solid #efe8dc;flex-shrink:0;background:#fff;display:flex;flex-direction:column;gap:8px">
       <button type="button" class="btn-sm" style="width:100%;padding:12px;background:#4a2f14;color:#fff;border:none;border-radius:10px;font-weight:800" onclick="closePayInvDetail()">Close</button>
+        <button type="button" class="btn-sm" style="background:#1a5a38;color:#fff;border:none;border-radius:10px;font-weight:800;padding:10px 12px" onclick="openInvoicePdf()">📄 PDF Invoice</button>
     </div>
   </div>
 </div>
@@ -824,7 +840,56 @@
       };
 
 
-      window.openZohoInvoicePreview = function(o){
+      
+      window.openInvoicePdf = function(){
+        var o = window._payInvDetailOrder || null;
+        if (!o || !o.id) { alert('Open an invoice first'); return; }
+        window.open('invoice.html?id=' + encodeURIComponent(o.id), '_blank');
+      };
+
+      window.saveInvoiceSettings = function(){
+        var pairs = [
+          ['invoice_company_name', 'inv-set-name'],
+          ['invoice_address', 'inv-set-address'],
+          ['invoice_phone', 'inv-set-phone'],
+          ['invoice_email', 'inv-set-email'],
+          ['invoice_gst', 'inv-set-gst'],
+          ['invoice_payment_terms', 'inv-set-terms-days'],
+          ['invoice_notes', 'inv-set-notes'],
+          ['invoice_terms', 'inv-set-terms']
+        ];
+        Promise.all(pairs.map(function(p){
+          var el = document.getElementById(p[1]);
+          return apiPost({action:'setSetting', key:p[0], value: (el && el.value) || ''});
+        })).then(function(){
+          var m = document.getElementById('inv-set-msg');
+          if (m) m.textContent = 'Saved';
+        }).catch(function(e){
+          var m = document.getElementById('inv-set-msg');
+          if (m) m.textContent = 'Save failed';
+        });
+      };
+      function loadInvoiceSettings(){
+        var map = {
+          invoice_company_name: 'inv-set-name',
+          invoice_address: 'inv-set-address',
+          invoice_phone: 'inv-set-phone',
+          invoice_email: 'inv-set-email',
+          invoice_gst: 'inv-set-gst',
+          invoice_payment_terms: 'inv-set-terms-days',
+          invoice_notes: 'inv-set-notes',
+          invoice_terms: 'inv-set-terms'
+        };
+        Object.keys(map).forEach(function(k){
+          api({action:'getSetting', key:k}).then(function(row){
+            var v = row && (row.value != null ? row.value : (Array.isArray(row) && row[0] ? row[0].value : ''));
+            var el = document.getElementById(map[k]);
+            if (el && v) el.value = v;
+          }).catch(function(){});
+        });
+      }
+      setTimeout(loadInvoiceSettings, 400);
+window.openZohoInvoicePreview = function(o){
         if (o && o.id) {
           if (typeof _openAdminOrder === 'function') _openAdminOrder(o.id, 'zoho=1');
           else window.location.href = 'admin.html?openOrder=' + encodeURIComponent(String(o.id)) + '&zoho=1';
@@ -3109,6 +3174,7 @@
     function openPayInvDetail(orderId) {
       var o = (_payDeskRows || []).find(function(r){ return String(r.id) === String(orderId); });
       if (!o) { alert('Invoice not found'); return; }
+      window._payInvDetailOrder = o;
       var sh = document.getElementById('payInvDetailSheet');
       var body = document.getElementById('payInvDetailBody');
       var title = document.getElementById('payInvDetailTitle');
