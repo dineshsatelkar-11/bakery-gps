@@ -13,7 +13,7 @@
   .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #111; padding-bottom: 12px; }
   .co-name { font-size: 16px; font-weight: 900; letter-spacing: .3px; }
   .co-meta { font-size: 11px; line-height: 1.45; margin-top: 4px; color: #333; }
-  .title { font-size: 22px; font-weight: 900; letter-spacing: 1px; }
+  .title { font-size: 18px; font-weight: 900; letter-spacing: .5px; text-align: right; line-height: 1.15; white-space: nowrap; }
   .meta { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; }
   .meta td { padding: 3px 6px; vertical-align: top; }
   .meta .lbl { font-weight: 700; width: 110px; }
@@ -83,11 +83,14 @@
     api({action:'getSetting', key:'invoice_gst'}),
     api({action:'getSetting', key:'invoice_notes'}),
     api({action:'getSetting', key:'invoice_terms'}),
-    api({action:'getSetting', key:'invoice_payment_terms'})
+    api({action:'getSetting', key:'invoice_payment_terms'}),
+    api({action:'getShops'}).catch(function(){ return []; })
   ]).then(function(res){
     var orders = res[0];
     var o = Array.isArray(orders) ? orders[0] : (orders && orders.id ? orders : null);
     if (!o) { status.textContent = 'Order not found'; sheet.innerHTML = '<div style="padding:40px;text-align:center">Order not found</div>'; return; }
+    var shops = Array.isArray(res[9]) ? res[9] : [];
+    var shop = shops.find(function(s){ return String(s.shop_id||s.customer_id||'') === String(o.shop_id||''); }) || null;
     function sv(r, d){ var v = r && (r.value != null ? r.value : (Array.isArray(r)? (r[0]&&r[0].value) : '')); return (v && String(v).trim()) || d; }
     var cfg = {
       name: sv(res[1], "IT'S BAKED CRAFT & ARTISANAL BAKERY"),
@@ -100,8 +103,8 @@
       payTerms: sv(res[8], "Net 7")
     };
     // Items
-    var names = String(o.items || '').split(/\n|\|/).map(function(s){ return s.trim(); }).filter(Boolean);
-    var qtys = String(o.qty || '').split(/[,|]/).map(function(s){ return s.trim(); });
+    var names = String(o.items || '').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
+    var qtys = String(o.qty || '').split(',').map(function(s){ return s.trim(); });
     var lines = [];
     var sub = 0, cgst = 0, sgst = 0;
     names.forEach(function(n, i){
@@ -139,7 +142,15 @@
       d.setDate(d.getDate() + days);
       dueDate = d.toISOString().slice(0,10).split('-').reverse().join('/');
     } catch(e){}
-    var bill = esc(o.shop_name || '');
+    var billName = esc(o.shop_name || (shop && shop.name) || '');
+    var billAddr = '';
+    if (shop) {
+      var parts = [shop.address, shop.area, shop.city, shop.pincode].filter(Boolean);
+      if (shop.phone) parts.push(shop.phone);
+      if (shop.gstin || shop.gst) parts.push('GSTIN: ' + (shop.gstin || shop.gst));
+      billAddr = parts.map(esc).join('<br>');
+    }
+    var bill = '<b>' + billName + '</b>' + (billAddr ? '<br>' + billAddr : '');
     var html = ''
       + '<div class="header"><div><div class="co-name">'+esc(cfg.name)+'</div><div class="co-meta">'+esc(cfg.address)+'<br>'+esc(cfg.phone)+' · '+esc(cfg.email)+'<br>GST No. '+esc(cfg.gst)+'</div></div><div class="title">TAX INVOICE</div></div>'
       + '<table class="meta"><tr><td class="lbl">#</td><td>'+esc(invNo)+'</td><td class="lbl">Place Of Supply</td><td>Maharashtra (27)</td></tr>'
@@ -147,11 +158,12 @@
       + '<tr><td class="lbl">Terms</td><td>'+esc(cfg.payTerms)+'</td><td></td><td></td></tr>'
       + '<tr><td class="lbl">Due Date</td><td>'+esc(dueDate)+'</td><td></td><td></td></tr>'
       + '<tr><td class="lbl">P.O.#</td><td>IBCAB-'+esc(o.id)+'</td><td></td><td></td></tr></table>'
-      + '<div class="parties"><div class="party"><div class="ph">Bill To</div><b>'+bill+'</b></div><div class="party"><div class="ph">Ship To</div><b>'+bill+'</b></div></div>'
+      + '<div class="parties"><div class="party"><div class="ph">Bill To</div>'+bill+'</div><div class="party"><div class="ph">Ship To</div>'+bill+'</div></div>'
       + '<table class="items"><thead><tr><th class="left">#</th><th class="left">Item & Description</th><th>Qty</th><th>Rate</th><th>CGST %</th><th>CGST Amt</th><th>SGST %</th><th>SGST Amt</th><th>Amount</th></tr></thead><tbody>';
     lines.forEach(function(l, i){
-      var cAmt = Math.round(l.amount * l.taxPct / 100 * 100)/100;
-      var sAmt = cAmt;
+      var share = sub > 0 ? (l.amount / sub) : (1 / lines.length);
+      var cAmt = Math.round(cgst * share * 100) / 100;
+      var sAmt = Math.round(sgst * share * 100) / 100;
       html += '<tr><td class="left">'+(i+1)+'</td><td class="left">'+esc(l.name)+'</td><td>'+l.qty+'</td><td>'+money(l.rate)+'</td><td>'+l.taxPct+'%</td><td>'+money(cAmt)+'</td><td>'+l.taxPct+'%</td><td>'+money(sAmt)+'</td><td>'+money(l.amount)+'</td></tr>';
     });
     html += '</tbody></table>'
