@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tax Invoice</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f4f4f4; color: #111; }
+  .toolbar { background: #4a2f14; color: #fff; padding: 10px 16px; display: flex; gap: 10px; align-items: center; }
+  .toolbar button { background: #fff; color: #4a2f14; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 800; cursor: pointer; }
+  .sheet { background: #fff; max-width: 800px; margin: 16px auto; padding: 28px 32px; box-shadow: 0 2px 12px rgba(0,0,0,.08); }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #111; padding-bottom: 12px; }
+  .co-name { font-size: 16px; font-weight: 900; letter-spacing: .3px; }
+  .co-meta { font-size: 11px; line-height: 1.45; margin-top: 4px; color: #333; }
+  .title { font-size: 22px; font-weight: 900; letter-spacing: 1px; }
+  .meta { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; }
+  .meta td { padding: 3px 6px; vertical-align: top; }
+  .meta .lbl { font-weight: 700; width: 110px; }
+  .parties { display: flex; gap: 16px; margin-top: 12px; }
+  .party { flex: 1; border: 1px solid #ccc; padding: 8px 10px; font-size: 12px; line-height: 1.4; }
+  .party .ph { font-weight: 800; font-size: 11px; text-transform: uppercase; color: #555; margin-bottom: 4px; }
+  table.items { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 11.5px; }
+  table.items th, table.items td { border: 1px solid #bbb; padding: 5px 6px; text-align: right; }
+  table.items th { background: #f7f7f7; font-weight: 800; text-align: center; }
+  table.items td.left, table.items th.left { text-align: left; }
+  .totals { margin-top: 10px; display: flex; justify-content: flex-end; }
+  .totals table { border-collapse: collapse; font-size: 12px; min-width: 260px; }
+  .totals td { padding: 3px 8px; }
+  .totals .grand { font-weight: 900; font-size: 14px; border-top: 1.5px solid #111; }
+  .words { margin-top: 10px; font-size: 12px; }
+  .notes { margin-top: 14px; font-size: 11px; line-height: 1.45; color: #333; }
+  .sign { margin-top: 28px; text-align: right; font-size: 12px; }
+  @media print {
+    .toolbar { display: none; }
+    body { background: #fff; }
+    .sheet { margin: 0; box-shadow: none; max-width: none; }
+  }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <button onclick="window.print()">🖨 Print / Save as PDF</button>
+  <button onclick="window.close()">Close</button>
+  <span id="status" style="font-size:12px;opacity:.85">Loading…</span>
+</div>
+<div class="sheet" id="sheet">
+  <div style="text-align:center;padding:40px;color:#888">Loading invoice…</div>
+</div>
+<script src="config.js"></script>
+<script src="api.js"></script>
+<script>
+(function(){
+  var id = new URLSearchParams(location.search).get('id');
+  var status = document.getElementById('status');
+  var sheet = document.getElementById('sheet');
+  if (!id) { status.textContent = 'Missing order id'; return; }
+
+  function money(n){ n = Number(n)||0; return n.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}); }
+  function inWords(n){
+    n = Math.round(Number(n)||0);
+    if (!n) return 'Zero';
+    var a = ['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'];
+    var b = ['','','Twenty','Thirty','Forty','Fifty','Sixty','Seventy','Eighty','Ninety'];
+    function w(x){
+      if (x < 20) return a[x];
+      if (x < 100) return b[Math.floor(x/10)] + (x%10 ? ' ' + a[x%10] : '');
+      if (x < 1000) return a[Math.floor(x/100)] + ' Hundred' + (x%100 ? ' ' + w(x%100) : '');
+      if (x < 100000) return w(Math.floor(x/1000)) + ' Thousand' + (x%1000 ? ' ' + w(x%1000) : '');
+      if (x < 10000000) return w(Math.floor(x/100000)) + ' Lakh' + (x%100000 ? ' ' + w(x%100000) : '');
+      return w(Math.floor(x/10000000)) + ' Crore' + (x%10000000 ? ' ' + w(x%10000000) : '');
+    }
+    return 'Indian Rupee ' + w(n) + ' Only';
+  }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>]/g, function(c){ return {'&':'&','<':'<','>':'>'}[c]; }); }
+
+  Promise.all([
+    api({action:'getCustomerOrders', id: id}).catch(function(){ return null; }),
+    api({action:'getSetting', key:'invoice_company_name'}),
+    api({action:'getSetting', key:'invoice_address'}),
+    api({action:'getSetting', key:'invoice_phone'}),
+    api({action:'getSetting', key:'invoice_email'}),
+    api({action:'getSetting', key:'invoice_gst'}),
+    api({action:'getSetting', key:'invoice_notes'}),
+    api({action:'getSetting', key:'invoice_terms'}),
+    api({action:'getSetting', key:'invoice_payment_terms'})
+  ]).then(function(res){
+    var orders = res[0];
+    var o = Array.isArray(orders) ? orders[0] : (orders && orders.id ? orders : null);
+    if (!o) { status.textContent = 'Order not found'; sheet.innerHTML = '<div style="padding:40px;text-align:center">Order not found</div>'; return; }
+    function sv(r, d){ var v = r && (r.value != null ? r.value : (Array.isArray(r)? (r[0]&&r[0].value) : '')); return (v && String(v).trim()) || d; }
+    var cfg = {
+      name: sv(res[1], "IT'S BAKED CRAFT & ARTISANAL BAKERY"),
+      address: sv(res[2], "Ware House No.2, Sr.No.315/1A/7, Nirgudi Road, Lohgaon, Pune - 411047, Maharashtra, India"),
+      phone: sv(res[3], "+917066676997"),
+      email: sv(res[4], "itsbakedpune5@gmail.com"),
+      gst: sv(res[5], "27AUZPM6546L1ZJ"),
+      notes: sv(res[6], "Auto-generated by IBCAB"),
+      terms: sv(res[7], "Orders once placed will not be cancelled.\nWe do not have any replacement policy.\nPayments to Be Cleared before due date.\n2% on total invoice amount to be charged per day if payments not cleared before due date.\nWe use 3rd party delivery service for delivery, we are not responsible if any damages in transport."),
+      payTerms: sv(res[8], "Net 7")
+    };
+    // Items
+    var names = String(o.items || '').split(/\n|\|/).map(function(s){ return s.trim(); }).filter(Boolean);
+    var qtys = String(o.qty || '').split(/[,|]/).map(function(s){ return s.trim(); });
+    var lines = [];
+    var sub = 0, cgst = 0, sgst = 0;
+    names.forEach(function(n, i){
+      var q = parseFloat(qtys[i]) || 1;
+      var rate = 0;
+      var taxPct = 0;
+      // Prefer line-level if present in a future format; else even split of subtotal
+      lines.push({ name: n, qty: q, rate: rate, taxPct: taxPct, amount: 0 });
+    });
+    var invSub = Number(o.invoice_subtotal) || 0;
+    var invTotal = Number(o.invoice_total) || 0;
+    var taxC = Number(o.tax_cgst) || 0;
+    var taxS = Number(o.tax_sgst) || 0;
+    var ship = Number(o.shipping_amount) || 0;
+    if (!invSub && invTotal) invSub = invTotal - taxC - taxS - ship;
+    if (lines.length && invSub > 0) {
+      var totalQty = lines.reduce(function(s,l){ return s + l.qty; }, 0) || 1;
+      lines.forEach(function(l){
+        l.amount = Math.round((invSub * l.qty / totalQty) * 100) / 100;
+        l.rate = Math.round((l.amount / l.qty) * 100) / 100;
+        l.taxPct = (taxC + taxS) > 0 ? 2.5 : 0;
+      });
+    }
+    sub = invSub || lines.reduce(function(s,l){ return s + l.amount; }, 0);
+    cgst = taxC; sgst = taxS;
+    var round = Math.round((invTotal - (sub + cgst + sgst + ship)) * 100) / 100;
+    var due = Number(o.balance_due);
+    if (isNaN(due)) due = invTotal;
+    var invNo = o.zoho_invoice_number || ('IBCAB-' + o.id);
+    var invDate = (o.delivery_date || o.created_at || '').slice(0,10);
+    var dueDate = '';
+    try {
+      var d = new Date(invDate || Date.now());
+      var days = parseInt(cfg.payTerms.replace(/\D/g,'')) || 7;
+      d.setDate(d.getDate() + days);
+      dueDate = d.toISOString().slice(0,10).split('-').reverse().join('/');
+    } catch(e){}
+    var bill = esc(o.shop_name || '');
+    var html = ''
+      + '<div class="header"><div><div class="co-name">'+esc(cfg.name)+'</div><div class="co-meta">'+esc(cfg.address)+'<br>'+esc(cfg.phone)+' · '+esc(cfg.email)+'<br>GST No. '+esc(cfg.gst)+'</div></div><div class="title">TAX INVOICE</div></div>'
+      + '<table class="meta"><tr><td class="lbl">#</td><td>'+esc(invNo)+'</td><td class="lbl">Place Of Supply</td><td>Maharashtra (27)</td></tr>'
+      + '<tr><td class="lbl">Invoice Date</td><td>'+esc(invDate)+'</td><td></td><td></td></tr>'
+      + '<tr><td class="lbl">Terms</td><td>'+esc(cfg.payTerms)+'</td><td></td><td></td></tr>'
+      + '<tr><td class="lbl">Due Date</td><td>'+esc(dueDate)+'</td><td></td><td></td></tr>'
+      + '<tr><td class="lbl">P.O.#</td><td>IBCAB-'+esc(o.id)+'</td><td></td><td></td></tr></table>'
+      + '<div class="parties"><div class="party"><div class="ph">Bill To</div><b>'+bill+'</b></div><div class="party"><div class="ph">Ship To</div><b>'+bill+'</b></div></div>'
+      + '<table class="items"><thead><tr><th class="left">#</th><th class="left">Item & Description</th><th>Qty</th><th>Rate</th><th>CGST %</th><th>CGST Amt</th><th>SGST %</th><th>SGST Amt</th><th>Amount</th></tr></thead><tbody>';
+    lines.forEach(function(l, i){
+      var cAmt = Math.round(l.amount * l.taxPct / 100 * 100)/100;
+      var sAmt = cAmt;
+      html += '<tr><td class="left">'+(i+1)+'</td><td class="left">'+esc(l.name)+'</td><td>'+l.qty+'</td><td>'+money(l.rate)+'</td><td>'+l.taxPct+'%</td><td>'+money(cAmt)+'</td><td>'+l.taxPct+'%</td><td>'+money(sAmt)+'</td><td>'+money(l.amount)+'</td></tr>';
+    });
+    html += '</tbody></table>'
+      + '<div class="totals"><table>'
+      + '<tr><td>Sub Total</td><td style="text-align:right">'+money(sub)+'</td></tr>'
+      + '<tr><td>CGST</td><td style="text-align:right">'+money(cgst)+'</td></tr>'
+      + '<tr><td>SGST</td><td style="text-align:right">'+money(sgst)+'</td></tr>'
+      + '<tr><td>Shipping charge</td><td style="text-align:right">'+money(ship)+'</td></tr>'
+      + '<tr><td>Round Off</td><td style="text-align:right">'+money(round)+'</td></tr>'
+      + '<tr class="grand"><td>Total</td><td style="text-align:right">₹'+money(invTotal|| (sub+cgst+sgst+ship+round))+'</td></tr>'
+      + '<tr class="grand"><td>Balance Due</td><td style="text-align:right">₹'+money(due)+'</td></tr>'
+      + '</table></div>'
+      + '<div class="words"><b>Total In Words</b><br>'+esc(inWords(invTotal||due))+'</div>'
+      + '<div class="notes"><b>Notes</b><br>'+esc(cfg.notes).replace(/\n/g,'<br>')+'</div>'
+      + '<div class="notes"><b>Terms & Conditions</b><br>'+esc(cfg.terms).replace(/\n/g,'<br>')+'</div>'
+      + '<div class="sign">Authorized Signature</div>';
+    sheet.innerHTML = html;
+    status.textContent = invNo;
+    document.title = 'Invoice ' + invNo;
+  }).catch(function(e){
+    status.textContent = 'Error';
+    sheet.innerHTML = '<div style="padding:40px;text-align:center;color:#c8382a">'+esc(e && e.message || e)+'</div>';
+  });
+})();
+</script>
+</body>
+</html>
