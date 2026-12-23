@@ -2153,6 +2153,30 @@ function normalizeProducts(list) {
           .catch(function() { return []; });
       }
 
+      // Zoho inbound/outbound audit log (Payments → Zoho tracking tab)
+      case 'getZohoTracking': {
+        var ztSel = 'id,direction,category,status,order_id,shop_id,shop_name,zoho_doc_id,zoho_doc_number,zoho_payment_id,reference_number,amount,source,message,error_message,created_at,finished_at';
+        var ztUrl = BASE + '/zoho_tracking?select=' + encodeURIComponent(ztSel) +
+          '&order=created_at.desc&limit=' + encodeURIComponent(String(b.limit || 150));
+        if (b.direction) ztUrl += '&direction=eq.' + encodeURIComponent(String(b.direction));
+        if (b.category) ztUrl += '&category=eq.' + encodeURIComponent(String(b.category));
+        if (b.status) ztUrl += '&status=eq.' + encodeURIComponent(String(b.status));
+        if (b.shop_id) ztUrl += '&shop_id=eq.' + encodeURIComponent(String(b.shop_id));
+        if (b.today_only) {
+          var now = new Date();
+          var istOffsetMs = 5.5 * 60 * 60 * 1000;
+          var ist = new Date(now.getTime() + istOffsetMs);
+          var y = ist.getUTCFullYear();
+          var m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+          var d = String(ist.getUTCDate()).padStart(2, '0');
+          var dayStartUtc = new Date(Date.UTC(y, Number(m) - 1, Number(d), 0, 0, 0) - istOffsetMs);
+          ztUrl += '&created_at=gte.' + encodeURIComponent(dayStartUtc.toISOString());
+        }
+        return fetch(ztUrl, { headers: hdrs() })
+          .then(function(r) { return r.ok ? r.json() : []; })
+          .catch(function() { return []; });
+      }
+
       // Admin approve / reject a payment_requests row (and sync order flags)
       case 'resolvePaymentRequest': {
         var prId = b.id != null ? b.id : b.request_id;

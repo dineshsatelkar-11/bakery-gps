@@ -1504,6 +1504,7 @@
             <button type="button" id="paySeg-link" onclick="showTab('pay-link')">🔗 Link</button>
             <button type="button" id="paySeg-zoho-list" onclick="showTab('pay-zoho-list')">🔎 List</button>
             <button type="button" id="paySeg-queue" onclick="showTab('pay-queue')">📬 Queue</button>
+            <button type="button" id="paySeg-zoho-track" onclick="showTab('pay-zoho-track')">📡 Tracking</button>
             <button type="button" id="paySeg-zoho" onclick="showTab('zoho')">⚙ Setup</button>
         </div>
     </div>
@@ -1519,6 +1520,7 @@
 <div class="page" id="pg-pay-link"></div>
 <div class="page" id="pg-pay-zoho-list"></div>
 <div class="page" id="pg-pay-queue"></div>
+<div class="page" id="pg-pay-zoho-track"></div>
 
 
 
@@ -2517,7 +2519,7 @@
     function initTabVisibility(){
       var allTabKeys = ['dashboard','analysis','orders','approve','queue','summary','delivery','routes','customers',
 'cust-orders','manual-order','products','groups','ingredients','recipes','inventory','production','drivers','gps',
-'users','notify','zoho','cleanup','audit','attendance','my-brand','pay-challan','pay-draft','pay-open','pay-requests','pay-paid','pay-blocked','pay-link','pay-zoho-list','pay-queue','pay-txns'];
+'users','notify','zoho','cleanup','audit','attendance','my-brand','pay-challan','pay-draft','pay-open','pay-requests','pay-paid','pay-blocked','pay-link','pay-zoho-list','pay-queue','pay-zoho-track','pay-txns'];
 allTabKeys.forEach(function(t){
         var show;
         if(t === 'users' || t === 'cleanup' || t === 'audit' || t === 'attendance' || t === 'drivers') {
@@ -2525,7 +2527,7 @@ allTabKeys.forEach(function(t){
         } else if(t === 'zoho') {
           // Zoho ops page for admin + super_admin; settings UI gated separately
           show = (_staffRole === 'super_admin' || _staffRole === 'admin');
-        } else if(t === 'notify' || t === 'manual-order' || t === 'pay-challan' || t === 'pay-draft' || t === 'pay-open' || t === 'pay-requests' || t === 'pay-paid' || t === 'pay-blocked' || t === 'pay-link' || t === 'pay-zoho-list' || t === 'pay-queue' || t === 'pay-txns') {
+        } else if(t === 'notify' || t === 'manual-order' || t === 'pay-challan' || t === 'pay-draft' || t === 'pay-open' || t === 'pay-requests' || t === 'pay-paid' || t === 'pay-blocked' || t === 'pay-link' || t === 'pay-zoho-list' || t === 'pay-queue' || t === 'pay-zoho-track' || t === 'pay-txns') {
           show = (_staffRole === 'super_admin' || _staffRole === 'admin');
         } else if(t === 'dashboard') {
           show = (_staffRole === 'super_admin' || _staffRole === 'admin' || _staffRole === 'assistant');
@@ -3115,6 +3117,7 @@ function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').
                   {key:'pay-link',     label:'🔗 Link Zoho'},
                   {key:'pay-zoho-list',label:'🔎 Zoho list'},
                   {key:'pay-queue',    label:'📬 Queue'},
+                  {key:'pay-zoho-track',label:'📡 Zoho tracking'},
                   {key:'pay-txns',     label:'💳 Transactions'}],
       customers: [{key:'customers',   label:'🏪 Customers'}],
       /* notify lives under Orders group */
@@ -3160,11 +3163,11 @@ function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').
         localStorage.setItem('adminLastTab', t);
         localStorage.setItem('adminLastTabRole', _staffRole || '');
       } catch(e){}
-      ['dashboard','analysis','orders','approve','queue','summary','delivery','routes','customers','cust-orders','manual-order','products','groups','ingredients','recipes','inventory','production','drivers','gps','users','notify','zoho','cleanup','audit', 'attendance', 'my-brand','pay-challan','pay-draft','pay-open','pay-requests','pay-paid','pay-blocked','pay-link','pay-zoho-list','pay-queue','pay-txns'].forEach(function(x){
+      ['dashboard','analysis','orders','approve','queue','summary','delivery','routes','customers','cust-orders','manual-order','products','groups','ingredients','recipes','inventory','production','drivers','gps','users','notify','zoho','cleanup','audit', 'attendance', 'my-brand','pay-challan','pay-draft','pay-open','pay-requests','pay-paid','pay-blocked','pay-link','pay-zoho-list','pay-queue','pay-zoho-track','pay-txns'].forEach(function(x){
         var pg=document.getElementById('pg-'+x); if(!pg) return;
         var on = (x===t);
         // All payment subtabs share the embed frame on pg-pay-challan
-        if (t==='pay-challan'||t==='pay-draft'||t==='pay-open'||t==='pay-requests'||t==='pay-paid'||t==='pay-blocked'||t==='pay-link'||t==='pay-zoho-list'||t==='pay-queue'||t==='pay-txns') {
+        if (t==='pay-challan'||t==='pay-draft'||t==='pay-open'||t==='pay-requests'||t==='pay-paid'||t==='pay-blocked'||t==='pay-link'||t==='pay-zoho-list'||t==='pay-queue'||t==='pay-zoho-track'||t==='pay-txns') {
           on = (x === 'pay-challan');
         }
         pg.classList.toggle('on', on);
@@ -3208,7 +3211,7 @@ function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').
       }
       // Highlight payment segment buttons (mobile in-page header)
       try {
-        var segMap = {'pay-challan':'paySeg-challan','pay-draft':'paySeg-draft','pay-open':'paySeg-open','pay-requests':'paySeg-requests','pay-paid':'paySeg-paid','pay-blocked':'paySeg-blocked','pay-link':'paySeg-link','pay-zoho-list':'paySeg-zoho-list','pay-queue':'paySeg-queue','pay-txns':'paySeg-txns','zoho':'paySeg-zoho'};
+        var segMap = {'pay-challan':'paySeg-challan','pay-draft':'paySeg-draft','pay-open':'paySeg-open','pay-requests':'paySeg-requests','pay-paid':'paySeg-paid','pay-blocked':'paySeg-blocked','pay-link':'paySeg-link','pay-zoho-list':'paySeg-zoho-list','pay-queue':'paySeg-queue','pay-zoho-track':'paySeg-zoho-track','pay-txns':'paySeg-txns','zoho':'paySeg-zoho'};
         Object.keys(segMap).forEach(function(k){
           var b = document.getElementById(segMap[k]);
           if (b) b.classList.toggle('on', k === t);
@@ -3292,7 +3295,7 @@ function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').
       if(t==='attendance')   initAttendanceTab();
       if(t==='my-brand')   initMyBrandTab();
       if(t==='pay-challan') loadChallanDesk();
-      if(t==='pay-challan' || t==='pay-draft' || t==='pay-open' || t==='pay-requests' || t==='pay-paid' || t==='pay-blocked' || t==='pay-link' || t==='pay-zoho-list' || t==='pay-queue' || t==='pay-txns'){ ensurePayEmbed(t); }
+      if(t==='pay-challan' || t==='pay-draft' || t==='pay-open' || t==='pay-requests' || t==='pay-paid' || t==='pay-blocked' || t==='pay-link' || t==='pay-zoho-list' || t==='pay-queue' || t==='pay-zoho-track' || t==='pay-txns'){ ensurePayEmbed(t); }
     }
 
     /* ── BUSINESS ANALYSIS ── */
@@ -10294,7 +10297,7 @@ apiPost({
       var frame = document.getElementById('payEmbedFrame');
       if(!host) return;
       // Always show the challan page slot which holds the iframe (all pay subtabs share it)
-      ['pg-pay-challan','pg-pay-draft','pg-pay-open','pg-pay-requests','pg-pay-paid','pg-pay-blocked','pg-pay-link','pg-pay-zoho-list','pg-pay-queue','pg-pay-txns'].forEach(function(id){
+      ['pg-pay-challan','pg-pay-draft','pg-pay-open','pg-pay-requests','pg-pay-paid','pg-pay-blocked','pg-pay-link','pg-pay-zoho-list','pg-pay-queue','pg-pay-zoho-track','pg-pay-txns'].forEach(function(id){
         var el = document.getElementById(id);
         if(el) el.classList.toggle('on', id === 'pg-pay-challan');
       });
