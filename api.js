@@ -418,7 +418,6 @@ function normalizeProducts(list) {
         // p.has_zoho_doc, p.offset — default select=* for existing callers
         var sel = (p.select && String(p.select).trim()) ? String(p.select).trim() : '*';
         var url = BASE + '/customer_orders?select=' + encodeURIComponent(sel) + '&order=created_at.desc';
-        if (p.id)            url += '&id=eq.'             + encodeURIComponent(p.id);
         if (p.status)         url += '&status=eq.'         + encodeURIComponent(p.status);
         if (p.shop_id)        url += '&shop_id=eq.'        + encodeURIComponent(p.shop_id);
         if (p.delivery_date)  url += '&delivery_date=eq.'  + encodeURIComponent(p.delivery_date);
