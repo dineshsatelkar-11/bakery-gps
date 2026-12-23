@@ -9,28 +9,31 @@
   body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #f4f4f4; color: #111; }
   .toolbar { background: #4a2f14; color: #fff; padding: 10px 16px; display: flex; gap: 10px; align-items: center; }
   .toolbar button { background: #fff; color: #4a2f14; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 800; cursor: pointer; }
-  .sheet { background: #fff; max-width: 800px; margin: 16px auto; padding: 28px 32px; box-shadow: 0 2px 12px rgba(0,0,0,.08); }
-  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #111; padding-bottom: 12px; }
-  .co-name { font-size: 16px; font-weight: 900; letter-spacing: .3px; }
-  .co-meta { font-size: 11px; line-height: 1.45; margin-top: 4px; color: #333; }
-  .title { font-size: 18px; font-weight: 900; letter-spacing: .5px; text-align: right; line-height: 1.15; white-space: nowrap; }
-  .meta { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; }
-  .meta td { padding: 3px 6px; vertical-align: top; }
-  .meta .lbl { font-weight: 700; width: 110px; }
-  .parties { display: flex; gap: 16px; margin-top: 12px; }
-  .party { flex: 1; border: 1px solid #ccc; padding: 8px 10px; font-size: 12px; line-height: 1.4; }
-  .party .ph { font-weight: 800; font-size: 11px; text-transform: uppercase; color: #555; margin-bottom: 4px; }
-  table.items { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 11.5px; }
-  table.items th, table.items td { border: 1px solid #bbb; padding: 5px 6px; text-align: right; }
-  table.items th { background: #f7f7f7; font-weight: 800; text-align: center; }
+  .sheet { background: #fff; max-width: 760px; margin: 12px auto; padding: 16px 18px; border: 1.5px solid #222; box-shadow: 0 1px 6px rgba(0,0,0,.06); }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1.5px solid #222; padding-bottom: 8px; }
+  .co-name { font-size: 13px; font-weight: 900; letter-spacing: .2px; }
+  .co-meta { font-size: 9.5px; line-height: 1.35; margin-top: 2px; color: #222; }
+  .title { font-size: 15px; font-weight: 900; letter-spacing: .4px; text-align: right; line-height: 1.1; }
+  .meta { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 10.5px; }
+  .meta td { padding: 2px 4px; vertical-align: top; border: 1px solid #ddd; }
+  .meta .lbl { font-weight: 700; width: 100px; background: #fafafa; }
+  .parties { display: flex; gap: 0; margin-top: 8px; border: 1px solid #222; }
+  .party { flex: 1; padding: 6px 8px; font-size: 10px; line-height: 1.35; }
+  .party + .party { border-left: 1px solid #222; }
+  .party .ph { font-weight: 800; font-size: 9px; text-transform: uppercase; color: #333; margin-bottom: 2px; }
+  table.items { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 10px; }
+  table.items th, table.items td { border: 1px solid #222; padding: 3px 4px; text-align: right; }
+  table.items th { background: #f3f3f3; font-weight: 800; text-align: center; font-size: 9.5px; }
   table.items td.left, table.items th.left { text-align: left; }
-  .totals { margin-top: 10px; display: flex; justify-content: flex-end; }
-  .totals table { border-collapse: collapse; font-size: 12px; min-width: 260px; }
-  .totals td { padding: 3px 8px; }
-  .totals .grand { font-weight: 900; font-size: 14px; border-top: 1.5px solid #111; }
-  .words { margin-top: 10px; font-size: 12px; }
-  .notes { margin-top: 14px; font-size: 11px; line-height: 1.45; color: #333; }
-  .sign { margin-top: 28px; text-align: right; font-size: 12px; }
+  .bottom { display: flex; gap: 12px; margin-top: 8px; align-items: flex-start; }
+  .bottom-left { flex: 1; min-width: 0; }
+  .totals { flex: 0 0 240px; }
+  .totals table { border-collapse: collapse; font-size: 10.5px; width: 100%; }
+  .totals td { padding: 2px 6px; border: 1px solid #ddd; }
+  .totals .grand { font-weight: 900; font-size: 12px; border-top: 1.5px solid #222; }
+  .words { margin-top: 6px; font-size: 10px; }
+  .notes { margin-top: 6px; font-size: 9.5px; line-height: 1.35; color: #222; }
+  .sign { margin-top: 18px; text-align: right; font-size: 10px; }
   @media print {
     .toolbar { display: none; }
     body { background: #fff; }
@@ -145,9 +148,9 @@
     var billName = esc(o.shop_name || (shop && shop.name) || '');
     var billAddr = '';
     if (shop) {
-      var parts = [shop.address, shop.area, shop.city, shop.pincode].filter(Boolean);
-      if (shop.phone) parts.push(shop.phone);
-      if (shop.gstin || shop.gst) parts.push('GSTIN: ' + (shop.gstin || shop.gst));
+      var parts = [shop.address, shop.area].filter(Boolean);
+      if (shop.mobile) parts.push(shop.mobile);
+      if (shop.email) parts.push(shop.email);
       billAddr = parts.map(esc).join('<br>');
     }
     var bill = '<b>' + billName + '</b>' + (billAddr ? '<br>' + billAddr : '');
@@ -167,6 +170,12 @@
       html += '<tr><td class="left">'+(i+1)+'</td><td class="left">'+esc(l.name)+'</td><td>'+l.qty+'</td><td>'+money(l.rate)+'</td><td>'+l.taxPct+'%</td><td>'+money(cAmt)+'</td><td>'+l.taxPct+'%</td><td>'+money(sAmt)+'</td><td>'+money(l.amount)+'</td></tr>';
     });
     html += '</tbody></table>'
+      + '<div class="bottom">'
+      + '<div class="bottom-left">'
+      + '<div class="words"><b>Total In Words</b><br>'+esc(inWords(invTotal||due))+'</div>'
+      + '<div class="notes"><b>Notes</b><br>'+esc(cfg.notes).replace(/\n/g,'<br>')+'</div>'
+      + '<div class="notes"><b>Terms & Conditions</b><br>'+esc(cfg.terms).replace(/\n/g,'<br>')+'</div>'
+      + '</div>'
       + '<div class="totals"><table>'
       + '<tr><td>Sub Total</td><td style="text-align:right">'+money(sub)+'</td></tr>'
       + '<tr><td>CGST</td><td style="text-align:right">'+money(cgst)+'</td></tr>'
@@ -176,9 +185,7 @@
       + '<tr class="grand"><td>Total</td><td style="text-align:right">₹'+money(invTotal|| (sub+cgst+sgst+ship+round))+'</td></tr>'
       + '<tr class="grand"><td>Balance Due</td><td style="text-align:right">₹'+money(due)+'</td></tr>'
       + '</table></div>'
-      + '<div class="words"><b>Total In Words</b><br>'+esc(inWords(invTotal||due))+'</div>'
-      + '<div class="notes"><b>Notes</b><br>'+esc(cfg.notes).replace(/\n/g,'<br>')+'</div>'
-      + '<div class="notes"><b>Terms & Conditions</b><br>'+esc(cfg.terms).replace(/\n/g,'<br>')+'</div>'
+      + '</div>'
       + '<div class="sign">Authorized Signature</div>';
     sheet.innerHTML = html;
     status.textContent = invNo;
