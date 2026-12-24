@@ -16405,6 +16405,7 @@ async function zohoCreateInvoiceReal(order) {
               message: 'Us → Zoho · create ' + (_createCtx.docType || 'invoice') + ' · FAILED',
               error_message: String(data.message || ('Zoho error code ' + data.code)),
               action: (_createCtx.docType === 'delivery_challan') ? 'create_delivery_challan' : 'create_invoice',
+              request_summary: { action: (_createCtx.docType === 'delivery_challan') ? 'create_delivery_challan' : 'create_invoice', invoice_payload: (typeof finalPayload !== 'undefined' ? finalPayload : null) },
               response_summary: data || { code: data && data.code, message: data && data.message || null }
             });
           }
@@ -16443,7 +16444,8 @@ async function zohoCreateInvoiceReal(order) {
             source: 'admin-zohoCreateInvoiceReal',
             message: 'Us → Zoho · create ' + result.doc_type + ' · ' + (result.invoice_number || result.invoice_id || 'OK'),
             action: isChallanResp ? 'create_delivery_challan' : 'create_invoice',
-            response_summary: { code: 0, invoice_id: result.invoice_id, invoice_number: result.invoice_number }
+            request_summary: { action: isChallanResp ? 'create_delivery_challan' : 'create_invoice', invoice_payload: (typeof finalPayload !== 'undefined' ? finalPayload : null) },
+            response_summary: data || { code: 0, invoice_id: result.invoice_id, invoice_number: result.invoice_number }
           });
         }
       } catch (eT2) {}
@@ -16552,6 +16554,7 @@ async function zohoUpdateInvoiceReal(invoiceId, order) {
               message: 'Us → Zoho · update · FAILED',
               error_message: String(data.message || ('Zoho update error code ' + data.code)),
               action: 'update_invoice',
+              request_summary: { action: action, invoice_id: invoiceId, invoice_payload: payload },
               response_summary: data || { code: data && data.code, message: data && data.message || null }
             });
           }
@@ -16582,7 +16585,8 @@ async function zohoUpdateInvoiceReal(invoiceId, order) {
             source: 'admin-zohoUpdateInvoiceReal',
             message: 'Us → Zoho · update · ' + (resultUp.invoice_number || resultUp.invoice_id || 'OK'),
             action: resultUp.doc_type === 'delivery_challan' ? 'update_delivery_challan' : 'update_invoice',
-            response_summary: { code: 0, invoice_id: resultUp.invoice_id }
+            request_summary: { action: action, invoice_id: invoiceId, invoice_payload: payload },
+            response_summary: data || { code: 0, invoice_id: resultUp.invoice_id, invoice_number: resultUp.invoice_number }
           });
         }
       } catch (eU2) {}
