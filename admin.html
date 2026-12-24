@@ -15936,6 +15936,24 @@ function confirmZohoInvPreviewSend(){
     }
     if(btn){ btn.disabled=false; btn.textContent = existingId ? '✏️ Retry update' : '✅ Retry send'; }
     try {
+      if (typeof logZohoTrack === 'function') {
+        logZohoTrack({
+          direction: 'outbound',
+          category: existingId ? 'invoice_update' : 'invoice_create',
+          status: 'failed',
+          order_id: order && order.id ? order.id : null,
+          shop_id: order && order.shop_id ? String(order.shop_id) : null,
+          shop_name: order && order.shop_name ? order.shop_name : null,
+          zoho_doc_id: existingId || (order && order.zoho_invoice_id) || null,
+          zoho_doc_number: order && order.zoho_invoice_number ? order.zoho_invoice_number : null,
+          reference_number: order && order.id ? ('IBCAB-' + order.id) : null,
+          source: 'admin-confirmZohoInvPreviewSend',
+          message: 'Us → Zoho · ' + (existingId ? 'update' : 'create') + ' · FAILED',
+          error_message: em,
+          action: existingId ? 'update_invoice' : 'create_invoice',
+          response_summary: { error: em, authorized: false }
+        });
+      }
       if (typeof sendFailureAlert === 'function') {
         sendFailureAlert({
           stage: existingId ? 'invoice_update' : 'invoice_create',

@@ -2044,6 +2044,24 @@
           var em = (e && e.message) ? e.message : String(e || 'convert failed');
           _challanMsg('Convert failed: ' + em, false);
           try {
+            if (typeof logZohoTrack === 'function') {
+              logZohoTrack({
+                direction: 'outbound',
+                category: 'invoice_create',
+                status: 'failed',
+                order_id: o && o.id ? o.id : null,
+                shop_id: o && o.shop_id ? String(o.shop_id) : null,
+                shop_name: o && o.shop_name ? o.shop_name : null,
+                zoho_doc_id: o && o.zoho_invoice_id ? o.zoho_invoice_id : null,
+                zoho_doc_number: o && o.zoho_invoice_number ? o.zoho_invoice_number : null,
+                reference_number: o && o.id ? ('IBCAB-' + o.id) : null,
+                source: 'payments-convertToInvoice',
+                message: 'Us → Zoho · create invoice · FAILED',
+                error_message: em,
+                action: 'create_invoice',
+                response_summary: { error: em }
+              });
+            }
             if (typeof sendFailureAlert === 'function') {
               sendFailureAlert({
                 stage: 'invoice_create',
