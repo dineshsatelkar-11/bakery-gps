@@ -2156,8 +2156,11 @@ function normalizeProducts(list) {
       // Zoho inbound/outbound audit log (Payments → Zoho tracking tab)
       case 'getZohoTracking': {
         var ztSel = 'id,direction,category,status,order_id,shop_id,shop_name,zoho_doc_id,zoho_doc_number,zoho_payment_id,reference_number,amount,source,message,error_message,request_summary,response_summary,created_at,finished_at';
+        var ztLimit = Math.min(200, Math.max(1, Number(b.limit) || 50));
+        var ztOffset = Math.max(0, Number(b.offset) || 0);
         var ztUrl = BASE + '/zoho_tracking?select=' + encodeURIComponent(ztSel) +
-          '&order=created_at.desc&limit=' + encodeURIComponent(String(b.limit || 150));
+          '&order=created_at.desc&limit=' + encodeURIComponent(String(ztLimit)) +
+          '&offset=' + encodeURIComponent(String(ztOffset));
         if (b.direction) ztUrl += '&direction=eq.' + encodeURIComponent(String(b.direction));
         if (b.category) ztUrl += '&category=eq.' + encodeURIComponent(String(b.category));
         if (b.status) ztUrl += '&status=eq.' + encodeURIComponent(String(b.status));
@@ -2172,9 +2175,51 @@ function normalizeProducts(list) {
           var dayStartUtc = new Date(Date.UTC(y, Number(m) - 1, Number(d), 0, 0, 0) - istOffsetMs);
           ztUrl += '&created_at=gte.' + encodeURIComponent(dayStartUtc.toISOString());
         }
-        return fetch(ztUrl, { headers: hdrs() })
-          .then(function(r) { return r.ok ? r.json() : []; })
-          .catch(function() { return []; });
+        return fetch(ztUrl, { headers: hdrs({ Prefer: 'count=exact' }) })
+          .then(function(r) {
+            var range = r.headers.get('content-range') || r.headers.get('Content-Range') || '';
+            var total = 0;
+            var mm = String(range).match(/\/(\d+)/);
+            if (mm) total = Number(mm[1]);
+            if (!r.ok) return { rows: [], total: 0 };
+            return r.json().then(function(rows) {
+              rows = Array.isArray(rows) ? rows : [];
+              return { rows: rows, total: total || (ztOffset + rows.length) };
+            });
+          })
+          .catch(function() { return { rows: [], total: 0 }; });
+      }
+
+      case 'deleteZohoTracking': {
+        var delUrl = BASE + '/zoho_tracking?';
+        if (b.id != null && b.id !== '') {
+          delUrl += 'id=eq.' + encodeURIComponent(String(b.id));
+        } else if (Array.isArray(b.ids) && b.ids.length) {
+          delUrl += 'id=in.(' + b.ids.map(function(id){ return encodeURIComponent(String(id)); }).join(',') + ')';
+        } else {
+          var parts = [];
+          if (b.direction) parts.push('direction=eq.' + encodeURIComponent(String(b.direction)));
+          if (b.category) parts.push('category=eq.' + encodeURIComponent(String(b.category)));
+          if (b.status) parts.push('status=eq.' + encodeURIComponent(String(b.status)));
+          if (b.today_only) {
+            var now2 = new Date();
+            var off2 = 5.5 * 60 * 60 * 1000;
+            var ist2 = new Date(now2.getTime() + off2);
+            var y2 = ist2.getUTCFullYear();
+            var m2 = String(ist2.getUTCMonth() + 1).padStart(2, '0');
+            var d2 = String(ist2.getUTCDate()).padStart(2, '0');
+            var start2 = new Date(Date.UTC(y2, Number(m2) - 1, Number(d2), 0, 0, 0) - off2);
+            parts.push('created_at=gte.' + encodeURIComponent(start2.toISOString()));
+          }
+          if (!parts.length && !b.delete_all) return Promise.resolve({ ok: false, error: 'Refusing to delete all rows without delete_all' });
+          delUrl += parts.join('&') || 'id=gt.0';
+        }
+        return fetch(delUrl, { method: 'DELETE', headers: hdrs({ Prefer: 'return=representation' }) })
+          .then(function(r) {
+            if (!r.ok) return r.text().then(function(t){ return { ok: false, error: t || ('HTTP ' + r.status) }; });
+            return r.json().then(function(rows){ return { ok: true, deleted: Array.isArray(rows) ? rows.length : 0 }; }).catch(function(){ return { ok: true }; });
+          })
+          .catch(function(e){ return { ok: false, error: String(e && e.message || e) }; });
       }
 
       // Admin approve / reject a payment_requests row (and sync order flags)

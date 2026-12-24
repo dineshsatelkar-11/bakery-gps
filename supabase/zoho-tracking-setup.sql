@@ -81,3 +81,10 @@ CREATE POLICY zoho_tracking_select_all
   ON zoho_tracking FOR SELECT
   TO anon, authenticated
   USING (true);
+
+-- Allow admin UI to delete tracking rows (anon key). Run once if not already applied.
+DROP POLICY IF EXISTS zoho_tracking_delete_all ON zoho_tracking;
+CREATE POLICY zoho_tracking_delete_all
+  ON zoho_tracking FOR DELETE
+  TO anon, authenticated
+  USING (true);
