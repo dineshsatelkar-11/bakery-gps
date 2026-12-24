@@ -799,8 +799,88 @@
           return _zohoAccessToken;
         });
       }
+      /** Fire-and-forget row into zoho_tracking (Us → Zoho). Never throws. */
+      function logZohoTrack(payload) {
+        try {
+          if (!CONFIG || !CONFIG.SUPABASE_URL || !CONFIG.SUPABASE_ANON_KEY) return Promise.resolve(null);
+          return fetch(CONFIG.SUPABASE_URL + '/functions/v1/log-zoho-tracking', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
+            },
+            body: JSON.stringify(payload && typeof payload === 'object' ? payload : {})
+          }).then(function(r){ return r.json().catch(function(){ return null; }); })
+            .catch(function(e){ console.warn('[logZohoTrack]', e); return null; });
+        } catch (e) {
+          console.warn('[logZohoTrack]', e);
+          return Promise.resolve(null);
+        }
+      }
+      window.logZohoTrack = logZohoTrack;
+
+      function _zohoCategoryFromAction(action) {
+        var a = String(action || '').toLowerCase();
+        if (a === 'create_invoice') return 'invoice_create';
+        if (a === 'update_invoice') return 'invoice_update';
+        if (a === 'create_delivery_challan') return 'challan_create';
+        if (a === 'update_delivery_challan') return 'challan_update';
+        if (a.indexOf('payment') >= 0 && a.indexOf('create') >= 0) return 'payment_create';
+        if (a.indexOf('payment') >= 0) return 'payment_update';
+        if (a.indexOf('contact') >= 0 || a.indexOf('customer') >= 0) return 'contact_sync';
+        return a || 'other';
+      }
+
+      function _logZohoEdgeResult(action, extra, data, networkErr) {
+        try {
+          var meta = (extra && extra._track) ? extra._track : {};
+          if (networkErr) {
+            logZohoTrack({
+              direction: 'outbound',
+              category: meta.category || _zohoCategoryFromAction(action),
+              status: 'failed',
+              order_id: meta.order_id || null,
+              shop_id: meta.shop_id || null,
+              shop_name: meta.shop_name || null,
+              zoho_doc_id: meta.zoho_doc_id || (extra && extra.invoice_id) || null,
+              source: meta.source || 'payments-zohoEdge',
+              message: 'Us → Zoho · ' + action + ' · network/error',
+              error_message: (networkErr && networkErr.message) ? networkErr.message : String(networkErr || 'fetch failed'),
+              action: action
+            });
+            return;
+          }
+          var code = data && data.code;
+          var ok = data && (code === 0 || code === '0' || data.access_token || data.invoice || data.deliverychallan || data.customerpayment || data.payment || data.contact || data.contacts || data.invoices || data.email);
+          var errMsg = '';
+          if (!ok) {
+            errMsg = String((data && (data.message || data.error || data.error_description)) || 'Zoho API error');
+            if (code != null && code !== 0 && code !== '0') errMsg = 'code ' + code + ': ' + errMsg;
+          }
+          logZohoTrack({
+            direction: 'outbound',
+            category: meta.category || _zohoCategoryFromAction(action),
+            status: ok ? 'success' : 'failed',
+            order_id: meta.order_id || null,
+            shop_id: meta.shop_id || null,
+            shop_name: meta.shop_name || null,
+            zoho_doc_id: meta.zoho_doc_id || (data && data.invoice && data.invoice.invoice_id) || (extra && extra.invoice_id) || null,
+            zoho_doc_number: meta.zoho_doc_number || (data && data.invoice && data.invoice.invoice_number) || null,
+            amount: meta.amount != null ? meta.amount : null,
+            source: meta.source || 'payments-zohoEdge',
+            message: (meta.message || ('Us → Zoho · ' + action)) + (ok ? ' · OK' : ' · FAILED'),
+            error_message: ok ? null : errMsg,
+            action: action,
+            request_summary: { action: action },
+            response_summary: ok ? { code: code != null ? code : 0 } : { code: code != null ? code : null, message: errMsg }
+          });
+        } catch (eL) {}
+      }
+
       window.zohoEdge = function(action, extra){
         // Reuse access token for ~1 hour — do NOT refresh on every call (Zoho rate limits)
+        var _cleanExtra = Object.assign({}, extra || {});
+        try { delete _cleanExtra._track; } catch (eDel) {}
         return loadZohoCreds().then(function(){
           return zohoGetAccessToken();
         }).then(function(token){
@@ -809,7 +889,7 @@
             access_token: token,
             org_id: _zohoCreds.org_id,
             dc: _zohoCreds.dc || 'in'
-          }, extra || {});
+          }, _cleanExtra);
           return fetch(CONFIG.SUPABASE_URL + '/functions/v1/zoho-token', {
             method: 'POST',
             headers: {
@@ -832,10 +912,17 @@
                     'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
                   },
                   body: JSON.stringify(body)
-                }).then(function(r2){ return r2.json(); });
+                }).then(function(r2){ return r2.json(); }).then(function(data2){
+                  _logZohoEdgeResult(action, extra, data2, null);
+                  return data2;
+                });
               });
             }
+            _logZohoEdgeResult(action, extra, data, null);
             return data;
+          }).catch(function(err){
+            _logZohoEdgeResult(action, extra, null, err);
+            throw err;
           });
         });
       };
@@ -6816,7 +6903,7 @@ function payDeskLoadBlockSettings() {
           var list = document.getElementById('pay-zt-list');
           if (!list) return;
           if (!rows.length) {
-            list.innerHTML = '<div style="text-align:center;padding:28px;color:#8a7a6a;font-size:13px">No tracking rows<br><span style="font-size:11px">Run zoho-tracking-setup.sql, deploy payu-webhook + zoho-status-webhook, then make a payment or Zoho update</span></div>';
+            list.innerHTML = '<div style="text-align:center;padding:28px;color:#8a7a6a;font-size:13px">No tracking rows<br><span style="font-size:11px">Deploy log-zoho-tracking + payu-webhook + zoho-status-webhook. Creates/updates/payments (success or fail) will appear here.</span></div>';
             _payZtMsg('0 rows', true);
             return;
           }

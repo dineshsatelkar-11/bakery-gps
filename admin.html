@@ -9649,7 +9649,43 @@ apiPost({
     }
     window.sendFailureAlert = sendFailureAlert;
 
+    /** Fire-and-forget row into zoho_tracking (Us → Zoho). Never throws. */
+    function logZohoTrack(payload) {
+      try {
+        if (!CONFIG || !CONFIG.SUPABASE_URL || !CONFIG.SUPABASE_ANON_KEY) return Promise.resolve(null);
+        var body = payload && typeof payload === 'object' ? payload : {};
+        return fetch(CONFIG.SUPABASE_URL + '/functions/v1/log-zoho-tracking', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
+          },
+          body: JSON.stringify(body)
+        }).then(function(r){ return r.json().catch(function(){ return null; }); })
+          .catch(function(e){ console.warn('[logZohoTrack]', e); return null; });
+      } catch (e) {
+        console.warn('[logZohoTrack]', e);
+        return Promise.resolve(null);
+      }
+    }
+    window.logZohoTrack = logZohoTrack;
+
+    function _zohoCategoryFromAction(action) {
+      var a = String(action || '').toLowerCase();
+      if (a === 'create_invoice') return 'invoice_create';
+      if (a === 'update_invoice') return 'invoice_update';
+      if (a === 'create_delivery_challan') return 'challan_create';
+      if (a === 'update_delivery_challan') return 'challan_update';
+      if (a.indexOf('payment') >= 0 && a.indexOf('create') >= 0) return 'payment_create';
+      if (a.indexOf('payment') >= 0) return 'payment_update';
+      if (a.indexOf('contact') >= 0 || a.indexOf('customer') >= 0) return 'contact_sync';
+      return a || 'other';
+    }
+
     function zohoEdge(action, extra){
+      var _trackMeta = (extra && extra._track) ? extra._track : {};
+      var _cleanExtra = Object.assign({}, extra || {});
+      try { delete _cleanExtra._track; } catch (eDel) {}
       return loadZohoCreds().then(function(){
         _zohoAccessToken = null;
       _zohoTokenExpires = 0;
@@ -9661,7 +9697,7 @@ apiPost({
           access_token: token,
           org_id: _zohoCreds.org_id,
           dc: _zohoCreds.dc || 'in'
-        }, extra || {});
+        }, _cleanExtra);
         return fetch(CONFIG.SUPABASE_URL + '/functions/v1/zoho-token', {
           method: 'POST',
           headers: {
@@ -9669,7 +9705,54 @@ apiPost({
             'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
           },
           body: JSON.stringify(body)
-        }).then(function(r){ return r.json(); });
+        }).then(function(r){ return r.json(); }).then(function(data){
+          try {
+            var code = data && data.code;
+            var ok = data && (code === 0 || code === '0' || data.access_token || data.invoice || data.deliverychallan || data.customerpayment || data.payment || data.contact || data.contacts || data.invoices);
+            var errMsg = '';
+            if (!ok) {
+              errMsg = String((data && (data.message || data.error || data.error_description)) || 'Zoho API error');
+              if (code != null && code !== 0 && code !== '0') errMsg = 'code ' + code + ': ' + errMsg;
+            }
+            logZohoTrack({
+              direction: 'outbound',
+              category: _trackMeta.category || _zohoCategoryFromAction(action),
+              status: ok ? 'success' : 'failed',
+              order_id: _trackMeta.order_id || null,
+              shop_id: _trackMeta.shop_id || null,
+              shop_name: _trackMeta.shop_name || null,
+              zoho_doc_id: _trackMeta.zoho_doc_id || (data && data.invoice && data.invoice.invoice_id) || (extra && extra.invoice_id) || null,
+              zoho_doc_number: _trackMeta.zoho_doc_number || (data && data.invoice && data.invoice.invoice_number) || null,
+              reference_number: _trackMeta.reference_number || null,
+              amount: _trackMeta.amount != null ? _trackMeta.amount : null,
+              source: _trackMeta.source || 'admin-zohoEdge',
+              message: (_trackMeta.message || ('Us → Zoho · ' + action)) + (ok ? ' · OK' : ' · FAILED'),
+              error_message: ok ? null : errMsg,
+              action: action,
+              request_summary: { action: action, has_payload: !!(extra && (extra.invoice_payload || extra.payload)) },
+              response_summary: ok
+                ? { code: code != null ? code : 0 }
+                : { code: code != null ? code : null, message: errMsg }
+            });
+          } catch (eLog) {}
+          return data;
+        }).catch(function(err){
+          try {
+            logZohoTrack({
+              direction: 'outbound',
+              category: _trackMeta.category || _zohoCategoryFromAction(action),
+              status: 'failed',
+              order_id: _trackMeta.order_id || null,
+              shop_id: _trackMeta.shop_id || null,
+              shop_name: _trackMeta.shop_name || null,
+              source: _trackMeta.source || 'admin-zohoEdge',
+              message: 'Us → Zoho · ' + action + ' · network/error',
+              error_message: (err && err.message) ? err.message : String(err || 'fetch failed'),
+              action: action
+            });
+          } catch (eLog2) {}
+          throw err;
+        });
       });
     }
 
@@ -16280,6 +16363,24 @@ async function zohoCreateInvoiceReal(order) {
       console.log('🔍 RAW ZOHO RESPONSE:', JSON.stringify(data));
       console.log('🔍 doc keys:', Object.keys(data));
       if (data.code !== 0) {
+        try {
+          if (typeof logZohoTrack === 'function') {
+            logZohoTrack({
+              direction: 'outbound',
+              category: (_createCtx.docType === 'delivery_challan') ? 'challan_create' : 'invoice_create',
+              status: 'failed',
+              order_id: order && order.id ? order.id : null,
+              shop_id: order && order.shop_id ? String(order.shop_id) : null,
+              shop_name: _createCtx.shopName || (order && order.shop_name) || null,
+              reference_number: order && order.id ? ('IBCAB-' + order.id) : null,
+              source: 'admin-zohoCreateInvoiceReal',
+              message: 'Us → Zoho · create ' + (_createCtx.docType || 'invoice') + ' · FAILED',
+              error_message: String(data.message || ('Zoho error code ' + data.code)),
+              action: (_createCtx.docType === 'delivery_challan') ? 'create_delivery_challan' : 'create_invoice',
+              response_summary: { code: data.code, message: data.message || null }
+            });
+          }
+        } catch (eT) {}
         throw data.message || ('Zoho error code ' + data.code);
       }
       var doc = data.invoice || data.deliverychallan || data.deliverychallans
@@ -16298,6 +16399,26 @@ async function zohoCreateInvoiceReal(order) {
         email_sent:     false,
         email_to:       _createCtx.shopEmail || ''
       };
+      try {
+        if (typeof logZohoTrack === 'function') {
+          logZohoTrack({
+            direction: 'outbound',
+            category: isChallanResp ? 'challan_create' : 'invoice_create',
+            status: 'success',
+            order_id: order && order.id ? order.id : null,
+            shop_id: order && order.shop_id ? String(order.shop_id) : null,
+            shop_name: _createCtx.shopName || (order && order.shop_name) || null,
+            zoho_doc_id: result.invoice_id || null,
+            zoho_doc_number: result.invoice_number || null,
+            reference_number: order && order.id ? ('IBCAB-' + order.id) : null,
+            amount: result.total != null ? result.total : null,
+            source: 'admin-zohoCreateInvoiceReal',
+            message: 'Us → Zoho · create ' + result.doc_type + ' · ' + (result.invoice_number || result.invoice_id || 'OK'),
+            action: isChallanResp ? 'create_delivery_challan' : 'create_invoice',
+            response_summary: { code: 0, invoice_id: result.invoice_id, invoice_number: result.invoice_number }
+          });
+        }
+      } catch (eT2) {}
       // Patch after create so Email Communications checkbox is selected on draft
       var personIds = _createCtx.emailCommIds || [];
       if (result.invoice_id && personIds.length) {
@@ -16312,6 +16433,29 @@ async function zohoCreateInvoiceReal(order) {
         console.warn('[zoho] draft created without Email Communications — sync customer first so contact persons exist');
       }
       return result;
+    })
+    .catch(function(err){
+      // Network / thrown after our failed-code log — avoid double-log if already message string from Zoho
+      try {
+        var em = (err && err.message) ? err.message : String(err || 'create failed');
+        // Only log if not already logged as Zoho code failure (those throw plain string/message)
+        if (typeof logZohoTrack === 'function' && err && typeof err !== 'string') {
+          logZohoTrack({
+            direction: 'outbound',
+            category: (_createCtx.docType === 'delivery_challan') ? 'challan_create' : 'invoice_create',
+            status: 'failed',
+            order_id: order && order.id ? order.id : null,
+            shop_id: order && order.shop_id ? String(order.shop_id) : null,
+            shop_name: _createCtx.shopName || (order && order.shop_name) || null,
+            reference_number: order && order.id ? ('IBCAB-' + order.id) : null,
+            source: 'admin-zohoCreateInvoiceReal',
+            message: 'Us → Zoho · create · network/error',
+            error_message: em,
+            action: (_createCtx.docType === 'delivery_challan') ? 'create_delivery_challan' : 'create_invoice'
+          });
+        }
+      } catch (eT3) {}
+      throw err;
     });
 }
 
@@ -16364,15 +16508,57 @@ async function zohoUpdateInvoiceReal(invoiceId, order) {
     })
     .then(function(r) { return r.json(); })
     .then(function(data) {
-      if (data.code !== 0) throw data.message || ('Zoho update error code ' + data.code);
+      if (data.code !== 0) {
+        try {
+          if (typeof logZohoTrack === 'function') {
+            logZohoTrack({
+              direction: 'outbound',
+              category: 'invoice_update',
+              status: 'failed',
+              order_id: order && order.id ? order.id : null,
+              shop_id: order && order.shop_id ? String(order.shop_id) : null,
+              shop_name: order && order.shop_name ? order.shop_name : null,
+              zoho_doc_id: invoiceId || null,
+              reference_number: order && order.id ? ('IBCAB-' + order.id) : null,
+              source: 'admin-zohoUpdateInvoiceReal',
+              message: 'Us → Zoho · update · FAILED',
+              error_message: String(data.message || ('Zoho update error code ' + data.code)),
+              action: 'update_invoice',
+              response_summary: { code: data.code, message: data.message || null }
+            });
+          }
+        } catch (eU) {}
+        throw data.message || ('Zoho update error code ' + data.code);
+      }
       var doc = data.invoice || data.deliverychallan || data.deliveryschedule || data.delivery_challan || {};
-return {
-  invoice_id:     doc.invoice_id     || doc.deliverychallan_id     || doc.deliveryschedule_id     || invoiceId,
-  invoice_number: doc.invoice_number || doc.deliverychallan_number || doc.deliveryschedule_number || '',
-  status:         doc.challan_status || doc.status || '',
-  total:          doc.total  || 0,
-  doc_type: data.deliverychallan ? 'delivery_challan' : 'invoice'
-};
+      var resultUp = {
+        invoice_id:     doc.invoice_id     || doc.deliverychallan_id     || doc.deliveryschedule_id     || invoiceId,
+        invoice_number: doc.invoice_number || doc.deliverychallan_number || doc.deliveryschedule_number || '',
+        status:         doc.challan_status || doc.status || '',
+        total:          doc.total  || 0,
+        doc_type: data.deliverychallan ? 'delivery_challan' : 'invoice'
+      };
+      try {
+        if (typeof logZohoTrack === 'function') {
+          logZohoTrack({
+            direction: 'outbound',
+            category: resultUp.doc_type === 'delivery_challan' ? 'challan_update' : 'invoice_update',
+            status: 'success',
+            order_id: order && order.id ? order.id : null,
+            shop_id: order && order.shop_id ? String(order.shop_id) : null,
+            shop_name: order && order.shop_name ? order.shop_name : null,
+            zoho_doc_id: resultUp.invoice_id || invoiceId || null,
+            zoho_doc_number: resultUp.invoice_number || null,
+            reference_number: order && order.id ? ('IBCAB-' + order.id) : null,
+            amount: resultUp.total != null ? resultUp.total : null,
+            source: 'admin-zohoUpdateInvoiceReal',
+            message: 'Us → Zoho · update · ' + (resultUp.invoice_number || resultUp.invoice_id || 'OK'),
+            action: resultUp.doc_type === 'delivery_challan' ? 'update_delivery_challan' : 'update_invoice',
+            response_summary: { code: 0, invoice_id: resultUp.invoice_id }
+          });
+        }
+      } catch (eU2) {}
+      return resultUp;
     });
 }
 
