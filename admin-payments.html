@@ -834,6 +834,17 @@
         return a || 'other';
       }
 
+
+    function _zohoReqBody(body) {
+      var out = {};
+      if (!body || typeof body !== 'object') return out;
+      Object.keys(body).forEach(function(k) {
+        if (k === 'access_token' || k === 'refresh_token' || k === 'client_secret' || k === '_track') return;
+        out[k] = body[k];
+      });
+      return out;
+    }
+
       function _logZohoEdgeResult(action, extra, data, networkErr) {
         try {
           var meta = (extra && extra._track) ? extra._track : {};
@@ -849,7 +860,9 @@
               source: meta.source || 'payments-zohoEdge',
               message: 'Us → Zoho · ' + action + ' · network/error',
               error_message: (networkErr && networkErr.message) ? networkErr.message : String(networkErr || 'fetch failed'),
-              action: action
+              action: action,
+              request_summary: _zohoReqBody(extra || {}),
+              response_summary: { error: (networkErr && networkErr.message) ? networkErr.message : String(networkErr || 'fetch failed') }
             });
             return;
           }
@@ -860,17 +873,8 @@
             errMsg = String((data && (data.message || data.error || data.error_description)) || 'Zoho API error');
             if (code != null && code !== 0 && code !== '0') errMsg = 'code ' + code + ': ' + errMsg;
           }
-          var _reqSafe = { action: action };
-          try {
-            var _ex = extra || {};
-            _reqSafe = {
-              action: action,
-              invoice_id: _ex.invoice_id,
-              invoice_payload: _ex.invoice_payload,
-              payload: _ex.payload,
-              contact: _ex.contact
-            };
-          } catch (eReq) {}
+          var _reqSafe = _zohoReqBody(extra || {});
+          _reqSafe.action = action;
           logZohoTrack({
             direction: 'outbound',
             category: meta.category || _zohoCategoryFromAction(action),
@@ -927,15 +931,15 @@
                   },
                   body: JSON.stringify(body)
                 }).then(function(r2){ return r2.json(); }).then(function(data2){
-                  _logZohoEdgeResult(action, extra, data2, null);
+                  _logZohoEdgeResult(action, body, data2, null);
                   return data2;
                 });
               });
             }
-            _logZohoEdgeResult(action, extra, data, null);
+            _logZohoEdgeResult(action, body, data, null);
             return data;
           }).catch(function(err){
-            _logZohoEdgeResult(action, extra, null, err);
+            _logZohoEdgeResult(action, body, null, err);
             throw err;
           });
         });

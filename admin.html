@@ -9682,6 +9682,17 @@ apiPost({
       return a || 'other';
     }
 
+
+    function _zohoReqBody(body) {
+      var out = {};
+      if (!body || typeof body !== 'object') return out;
+      Object.keys(body).forEach(function(k) {
+        if (k === 'access_token' || k === 'refresh_token' || k === 'client_secret' || k === '_track') return;
+        out[k] = body[k];
+      });
+      return out;
+    }
+
     function zohoEdge(action, extra){
       var _trackMeta = (extra && extra._track) ? extra._track : {};
       var _cleanExtra = Object.assign({}, extra || {});
@@ -9714,18 +9725,7 @@ apiPost({
               errMsg = String((data && (data.message || data.error || data.error_description)) || 'Zoho API error');
               if (code != null && code !== 0 && code !== '0') errMsg = 'code ' + code + ': ' + errMsg;
             }
-            var _reqSafe = {};
-            try {
-              _reqSafe = {
-                action: action,
-                org_id: body && body.org_id,
-                dc: body && body.dc,
-                invoice_id: body && body.invoice_id,
-                invoice_payload: body && body.invoice_payload,
-                contact: body && body.contact,
-                payload: body && body.payload
-              };
-            } catch (eReq) {}
+            var _reqSafe = _zohoReqBody(body);
             logZohoTrack({
               direction: 'outbound',
               category: _trackMeta.category || _zohoCategoryFromAction(action),
@@ -9758,7 +9758,9 @@ apiPost({
               source: _trackMeta.source || 'admin-zohoEdge',
               message: 'Us → Zoho · ' + action + ' · network/error',
               error_message: (err && err.message) ? err.message : String(err || 'fetch failed'),
-              action: action
+              action: action,
+              request_summary: (typeof body !== 'undefined') ? _zohoReqBody(body) : { action: action },
+              response_summary: { error: (err && err.message) ? err.message : String(err || 'fetch failed') }
             });
           } catch (eLog2) {}
           throw err;
