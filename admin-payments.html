@@ -6956,7 +6956,7 @@ function payDeskLoadBlockSettings() {
               var st = String(r.status || '');
               var failed = st === 'failed';
               var rowBg = failed ? '#fff5f5' : (i % 2 ? '#faf7f2' : '#fff');
-              var dir = r.direction === 'inbound' ? 'Inbound' : 'Outbound';
+              var dir = r.direction === 'inbound' ? 'Inbound · Zoho→Us' : 'Outbound · Us→Zoho';
               var dirColor = r.direction === 'inbound' ? '#1e40af' : '#4a2f14';
               var amt = r.amount != null ? ('₹' + Number(r.amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })) : '—';
               var doc = r.zoho_doc_number || r.zoho_doc_id || '—';
@@ -6971,12 +6971,12 @@ function payDeskLoadBlockSettings() {
                   '<td colspan="9" style="padding:10px 12px;border-bottom:1px solid #efe8dc">' +
                     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
                       '<div>' +
-                        '<div style="font-size:10px;font-weight:800;color:#4a2f14;margin-bottom:4px">REQUEST WE SENT</div>' +
-                        '<pre style="margin:0;padding:8px;background:#fff;border:1px solid #e8dfd2;border-radius:8px;font-size:11px;line-height:1.4;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto">' + esc(req || '(no request stored)') + '</pre>' +
+                        '<div style="font-size:10px;font-weight:800;color:#4a2f14;margin-bottom:4px">' + (r.direction === 'inbound' ? 'FROM ZOHO (webhook payload)' : 'REQUEST WE SENT TO ZOHO') + '</div>' +
+                        '<pre style="margin:0;padding:8px;background:#fff;border:1px solid #e8dfd2;border-radius:8px;font-size:11px;line-height:1.4;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto">' + esc(req || '(nothing stored)') + '</pre>' +
                       '</div>' +
                       '<div>' +
-                        '<div style="font-size:10px;font-weight:800;color:#4a2f14;margin-bottom:4px">RESPONSE FROM ZOHO</div>' +
-                        '<pre style="margin:0;padding:8px;background:#fff;border:1px solid #e8dfd2;border-radius:8px;font-size:11px;line-height:1.4;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto">' + esc(res || '(no response stored)') + '</pre>' +
+                        '<div style="font-size:10px;font-weight:800;color:#4a2f14;margin-bottom:4px">' + (r.direction === 'inbound' ? 'WHAT OUR APP DID' : 'RESPONSE ZOHO RETURNED') + '</div>' +
+                        '<pre style="margin:0;padding:8px;background:#fff;border:1px solid #e8dfd2;border-radius:8px;font-size:11px;line-height:1.4;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto">' + esc(res || '(nothing stored)') + '</pre>' +
                       '</div>' +
                     '</div>' +
                     '<div style="font-size:10px;color:#8a7a6a;margin-top:6px">' +
