@@ -557,8 +557,8 @@
 <div class="page" id="pg-pay-zoho-track">
   <div style="font-size:13px;font-weight:900;color:#4a2f14;margin-bottom:6px">📡 Zoho tracking</div>
   <div style="font-size:11px;color:#8a7a6a;margin-bottom:10px;line-height:1.45">
-    Audit log of <b>Zoho → Us</b> (inbound webhooks) and <b>Us → Zoho</b> (e.g. PayU payment create).
-    Categories: invoice / challan / quantity / payment / status.
+    Audit log of <b>Zoho → Us</b> (inbound) and <b>Us → Zoho</b> (create / update / payment).
+    Open a row to see the <b>request we sent</b> and the <b>response Zoho returned</b>.
   </div>
   <div id="pay-zt-stats" class="stats-grid" style="margin-bottom:10px"></div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
@@ -580,11 +580,14 @@
       <div style="font-size:10px;font-weight:800;color:#8a7a6a;margin-bottom:4px">Category</div>
       <select id="pay-zt-category" onchange="payZohoTrackLoad()" style="width:100%;padding:9px 10px;border:1.5px solid #e8dfd2;border-radius:10px;font-size:13px;font-weight:700;box-sizing:border-box;background:#fff">
         <option value="all">All</option>
+        <option value="invoice_create">invoice_create</option>
+        <option value="invoice_update">invoice_update</option>
+        <option value="challan_create">challan_create</option>
+        <option value="challan_update">challan_update</option>
         <option value="payment_create">payment_create</option>
         <option value="payment_update">payment_update</option>
-        <option value="invoice_update">invoice_update</option>
         <option value="quantity_update">quantity_update</option>
-        <option value="challan_update">challan_update</option>
+        <option value="contact_sync">contact_sync</option>
         <option value="status_sync">status_sync</option>
       </select>
     </div>
@@ -857,6 +860,17 @@
             errMsg = String((data && (data.message || data.error || data.error_description)) || 'Zoho API error');
             if (code != null && code !== 0 && code !== '0') errMsg = 'code ' + code + ': ' + errMsg;
           }
+          var _reqSafe = { action: action };
+          try {
+            var _ex = extra || {};
+            _reqSafe = {
+              action: action,
+              invoice_id: _ex.invoice_id,
+              invoice_payload: _ex.invoice_payload,
+              payload: _ex.payload,
+              contact: _ex.contact
+            };
+          } catch (eReq) {}
           logZohoTrack({
             direction: 'outbound',
             category: meta.category || _zohoCategoryFromAction(action),
@@ -871,8 +885,8 @@
             message: (meta.message || ('Us → Zoho · ' + action)) + (ok ? ' · OK' : ' · FAILED'),
             error_message: ok ? null : errMsg,
             action: action,
-            request_summary: { action: action },
-            response_summary: ok ? { code: code != null ? code : 0 } : { code: code != null ? code : null, message: errMsg }
+            request_summary: _reqSafe,
+            response_summary: data || { code: code != null ? code : null, message: errMsg }
           });
         } catch (eL) {}
       }
@@ -6903,41 +6917,90 @@ function payDeskLoadBlockSettings() {
           var list = document.getElementById('pay-zt-list');
           if (!list) return;
           if (!rows.length) {
-            list.innerHTML = '<div style="text-align:center;padding:28px;color:#8a7a6a;font-size:13px">No tracking rows<br><span style="font-size:11px">Deploy log-zoho-tracking + payu-webhook + zoho-status-webhook. Creates/updates/payments (success or fail) will appear here.</span></div>';
-            _payZtMsg('0 rows', true);
-            return;
+            list.innerHTML = '<div style="text-align:center;padding:28px;color:#8a7a6a;font-size:13px">No tracking rows<br><span style="font-size:11px">Creates / updates / payments (success or fail) will appear here after the page is deployed.</span></div>';
+          } else {
+            function _ztJson(v) {
+              if (v == null || v === '') return '';
+              try {
+                if (typeof v === 'string') {
+                  var parsed = JSON.parse(v);
+                  return JSON.stringify(parsed, null, 2);
+                }
+                return JSON.stringify(v, null, 2);
+              } catch (e) { return String(v); }
+            }
+            function _ztBadge(st) {
+              var s = String(st || '').toLowerCase();
+              var bg = '#fff8e1', fg = '#7a4800', label = s || '—';
+              if (s === 'success') { bg = '#e8f5e9'; fg = '#1b5e20'; label = 'SUCCESS'; }
+              else if (s === 'failed') { bg = '#fde8e8'; fg = '#c8382a'; label = 'FAILED'; }
+              else if (s === 'skipped') { bg = '#f3f4f6'; fg = '#4b5563'; label = 'SKIPPED'; }
+              else if (s === 'pending') { bg = '#fff8e1'; fg = '#7a4800'; label = 'PENDING'; }
+              return '<span style="display:inline-block;padding:3px 8px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.3px;background:' + bg + ';color:' + fg + '">' + esc(label) + '</span>';
+            }
+            var head =
+              '<div style="overflow-x:auto;border:1px solid #e8dfd2;border-radius:12px;background:#fff">' +
+              '<table style="width:100%;border-collapse:collapse;min-width:860px;font-size:12px">' +
+              '<thead><tr style="background:#4a2f14;color:#fff;text-align:left">' +
+                '<th style="padding:10px 12px;font-weight:800;white-space:nowrap">Time (IST)</th>' +
+                '<th style="padding:10px 12px;font-weight:800">Direction</th>' +
+                '<th style="padding:10px 12px;font-weight:800">Category</th>' +
+                '<th style="padding:10px 12px;font-weight:800">Status</th>' +
+                '<th style="padding:10px 12px;font-weight:800">Shop / Doc</th>' +
+                '<th style="padding:10px 12px;font-weight:800">Order</th>' +
+                '<th style="padding:10px 12px;font-weight:800">Amount</th>' +
+                '<th style="padding:10px 12px;font-weight:800">Message / Error</th>' +
+                '<th style="padding:10px 12px;font-weight:800">Details</th>' +
+              '</tr></thead><tbody>';
+            var body = rows.map(function(r, i) {
+              var st = String(r.status || '');
+              var failed = st === 'failed';
+              var rowBg = failed ? '#fff5f5' : (i % 2 ? '#faf7f2' : '#fff');
+              var dir = r.direction === 'inbound' ? 'Inbound' : 'Outbound';
+              var dirColor = r.direction === 'inbound' ? '#1e40af' : '#4a2f14';
+              var amt = r.amount != null ? ('₹' + Number(r.amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })) : '—';
+              var doc = r.zoho_doc_number || r.zoho_doc_id || '—';
+              var req = _ztJson(r.request_summary);
+              var res = _ztJson(r.response_summary);
+              var detailId = 'zt-detail-' + (r.id || i);
+              var err = r.error_message
+                ? ('<div style="color:#c8382a;font-weight:700;margin-top:2px">' + esc(r.error_message) + '</div>')
+                : '';
+              var detail =
+                '<tr id="' + detailId + '" style="display:none;background:#f7f3ee">' +
+                  '<td colspan="9" style="padding:10px 12px;border-bottom:1px solid #efe8dc">' +
+                    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
+                      '<div>' +
+                        '<div style="font-size:10px;font-weight:800;color:#4a2f14;margin-bottom:4px">REQUEST WE SENT</div>' +
+                        '<pre style="margin:0;padding:8px;background:#fff;border:1px solid #e8dfd2;border-radius:8px;font-size:11px;line-height:1.4;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto">' + esc(req || '(no request stored)') + '</pre>' +
+                      '</div>' +
+                      '<div>' +
+                        '<div style="font-size:10px;font-weight:800;color:#4a2f14;margin-bottom:4px">RESPONSE FROM ZOHO</div>' +
+                        '<pre style="margin:0;padding:8px;background:#fff;border:1px solid #e8dfd2;border-radius:8px;font-size:11px;line-height:1.4;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto">' + esc(res || '(no response stored)') + '</pre>' +
+                      '</div>' +
+                    '</div>' +
+                    '<div style="font-size:10px;color:#8a7a6a;margin-top:6px">' +
+                      (r.source ? ('source ' + esc(r.source) + ' · ') : '') +
+                      (r.reference_number ? ('ref ' + esc(r.reference_number) + ' · ') : '') +
+                      (r.zoho_payment_id ? ('zpay ' + esc(r.zoho_payment_id)) : '') +
+                    '</div>' +
+                  '</td>' +
+                '</tr>';
+              return '<tr style="background:' + rowBg + ';border-bottom:1px solid #efe8dc;vertical-align:top">' +
+                '<td style="padding:9px 12px;white-space:nowrap;font-family:monospace;font-size:11px;color:#5a4a3a">' + esc(_payZtIst(r.created_at)) + '</td>' +
+                '<td style="padding:9px 12px;font-weight:800;color:' + dirColor + '">' + esc(dir) + '</td>' +
+                '<td style="padding:9px 12px;font-weight:700;color:#4a2f14">' + esc(r.category || '—') + '</td>' +
+                '<td style="padding:9px 12px">' + _ztBadge(st) + '</td>' +
+                '<td style="padding:9px 12px"><div style="font-weight:700;color:#4a2f14">' + esc(r.shop_name || r.shop_id || '—') + '</div><div style="font-size:11px;color:#8a7a6a;margin-top:2px">' + esc(doc) + '</div></td>' +
+                '<td style="padding:9px 12px;font-family:monospace">' + esc(r.order_id != null ? String(r.order_id) : '—') + '</td>' +
+                '<td style="padding:9px 12px;white-space:nowrap">' + esc(amt) + '</td>' +
+                '<td style="padding:9px 12px;max-width:260px"><div style="color:#5a4a3a">' + esc(r.message || '') + '</div>' + err + '</td>' +
+                '<td style="padding:9px 12px"><button type="button" class="btn-sm btn-grey" style="padding:6px 10px;font-size:11px" onclick="var d=document.getElementById(\'' + detailId + '\'); if(d){ d.style.display = d.style.display===\'none\' ? \'table-row\' : \'none\'; }">View</button></td>' +
+              '</tr>' + detail;
+            }).join('');
+            list.innerHTML = head + body + '</tbody></table></div>';
           }
-          function esc(s) {
-            return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-          }
-          list.innerHTML = rows.map(function(r) {
-            var dir = r.direction === 'outbound' ? 'Us → Zoho' : 'Zoho → Us';
-            var st = String(r.status || '');
-            var stColor = st === 'success' ? '#1b5e20' : st === 'failed' ? '#c8382a' : '#7a4800';
-            var stBg = st === 'success' ? '#e8f5e9' : st === 'failed' ? '#fde8e8' : '#fff8e1';
-            var amt = r.amount != null ? ('₹' + Number(r.amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })) : '';
-            return '<div style="background:#fff;border:1.5px solid #efe8dc;border-radius:12px;padding:12px;margin-bottom:8px">' +
-              '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:flex-start">' +
-                '<div style="min-width:0;flex:1">' +
-                  '<div style="font-size:12px;font-weight:900;color:#4a2f14">' + esc(dir) + ' · ' + esc(r.category || '') + '</div>' +
-                  '<div style="font-size:11px;color:#8a7a6a;margin-top:2px">' + esc(r.shop_name || r.shop_id || '—') +
-                    (r.zoho_doc_number ? (' · ' + esc(r.zoho_doc_number)) : '') +
-                    (amt ? (' · ' + amt) : '') +
-                  '</div>' +
-                '</div>' +
-                '<span style="display:inline-block;padding:3px 8px;border-radius:20px;font-size:10px;font-weight:800;background:' + stBg + ';color:' + stColor + '">' + esc(st) + '</span>' +
-              '</div>' +
-              '<div style="font-size:11px;color:#5a4a3a;margin-top:8px;line-height:1.4">' + esc(r.message || '') + '</div>' +
-              (r.error_message ? ('<div style="font-size:11px;color:#c8382a;margin-top:4px;font-weight:700">' + esc(r.error_message) + '</div>') : '') +
-              '<div style="font-size:10px;color:#a09080;margin-top:6px;font-family:monospace">' +
-                esc(_payZtIst(r.created_at)) +
-                (r.reference_number ? (' · ref ' + esc(r.reference_number)) : '') +
-                (r.zoho_payment_id ? (' · zpay ' + esc(r.zoho_payment_id)) : '') +
-                (r.source ? (' · ' + esc(r.source)) : '') +
-              '</div>' +
-            '</div>';
-          }).join('');
-          _payZtMsg('Loaded ' + rows.length + ' row(s)', true);
+                    _payZtMsg('Loaded ' + rows.length + ' row(s)', true);
         }).catch(function(e) {
           _payZtMsg('Load failed: ' + (e && e.message ? e.message : e) + ' — run zoho-tracking-setup.sql (incl. RLS policy)', false);
           var list = document.getElementById('pay-zt-list');

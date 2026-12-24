@@ -9714,6 +9714,18 @@ apiPost({
               errMsg = String((data && (data.message || data.error || data.error_description)) || 'Zoho API error');
               if (code != null && code !== 0 && code !== '0') errMsg = 'code ' + code + ': ' + errMsg;
             }
+            var _reqSafe = {};
+            try {
+              _reqSafe = {
+                action: action,
+                org_id: body && body.org_id,
+                dc: body && body.dc,
+                invoice_id: body && body.invoice_id,
+                invoice_payload: body && body.invoice_payload,
+                contact: body && body.contact,
+                payload: body && body.payload
+              };
+            } catch (eReq) {}
             logZohoTrack({
               direction: 'outbound',
               category: _trackMeta.category || _zohoCategoryFromAction(action),
@@ -9729,10 +9741,8 @@ apiPost({
               message: (_trackMeta.message || ('Us → Zoho · ' + action)) + (ok ? ' · OK' : ' · FAILED'),
               error_message: ok ? null : errMsg,
               action: action,
-              request_summary: { action: action, has_payload: !!(extra && (extra.invoice_payload || extra.payload)) },
-              response_summary: ok
-                ? { code: code != null ? code : 0 }
-                : { code: code != null ? code : null, message: errMsg }
+              request_summary: _reqSafe,
+              response_summary: data || { code: code != null ? code : null, message: errMsg }
             });
           } catch (eLog) {}
           return data;
@@ -16377,7 +16387,7 @@ async function zohoCreateInvoiceReal(order) {
               message: 'Us → Zoho · create ' + (_createCtx.docType || 'invoice') + ' · FAILED',
               error_message: String(data.message || ('Zoho error code ' + data.code)),
               action: (_createCtx.docType === 'delivery_challan') ? 'create_delivery_challan' : 'create_invoice',
-              response_summary: { code: data.code, message: data.message || null }
+              response_summary: data || { code: data && data.code, message: data && data.message || null }
             });
           }
         } catch (eT) {}
@@ -16524,7 +16534,7 @@ async function zohoUpdateInvoiceReal(invoiceId, order) {
               message: 'Us → Zoho · update · FAILED',
               error_message: String(data.message || ('Zoho update error code ' + data.code)),
               action: 'update_invoice',
-              response_summary: { code: data.code, message: data.message || null }
+              response_summary: data || { code: data && data.code, message: data && data.message || null }
             });
           }
         } catch (eU) {}

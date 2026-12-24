@@ -2155,7 +2155,7 @@ function normalizeProducts(list) {
 
       // Zoho inbound/outbound audit log (Payments → Zoho tracking tab)
       case 'getZohoTracking': {
-        var ztSel = 'id,direction,category,status,order_id,shop_id,shop_name,zoho_doc_id,zoho_doc_number,zoho_payment_id,reference_number,amount,source,message,error_message,created_at,finished_at';
+        var ztSel = 'id,direction,category,status,order_id,shop_id,shop_name,zoho_doc_id,zoho_doc_number,zoho_payment_id,reference_number,amount,source,message,error_message,request_summary,response_summary,created_at,finished_at';
         var ztUrl = BASE + '/zoho_tracking?select=' + encodeURIComponent(ztSel) +
           '&order=created_at.desc&limit=' + encodeURIComponent(String(b.limit || 150));
         if (b.direction) ztUrl += '&direction=eq.' + encodeURIComponent(String(b.direction));
