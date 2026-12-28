@@ -107,6 +107,15 @@ Deno.serve(async (req) => {
       if (!got.token) got = await refreshOnce(dc, map.zoho_client_id, map.zoho_client_secret, rt);
       if (got.token) {
         const expires = new Date(Date.now() + TOKEN_LIFE_MS).toISOString();
+        // Do not keep a token Books will reject (code 57).
+        const probe = await fetch("https://www.zohoapis.in/books/v3/organizations", {
+          headers: { Authorization: "Zoho-oauthtoken " + got.token },
+        });
+        const probeJson = await probe.json().catch(() => ({}));
+        if (!probe.ok || probeJson.code === 57) {
+          last = probeJson.message || "token not authorized for Zoho Books";
+          continue;
+        }
         await sb.from("zoho_access_tokens").insert({
           access_token: got.token,
           expires_at: expires,
@@ -117,6 +126,18 @@ Deno.serve(async (req) => {
       last = got.error || last;
     }
     return { token: null, error: last };
+  }
+
+  // A pooled token can still be unauthorized. Probe the newest; drop the pool if Books rejects it.
+  if (pool.length) {
+    const probe = await fetch("https://www.zohoapis.in/books/v3/organizations", {
+      headers: { Authorization: "Zoho-oauthtoken " + pool[0].access_token },
+    });
+    const probeJson = await probe.json().catch(() => ({}));
+    if (!probe.ok || probeJson.code === 57) {
+      await sb.from("zoho_access_tokens").delete().gt("id", 0);
+      pool.length = 0;
+    }
   }
 
   // No valid token: must mint. Never return a stale one.
