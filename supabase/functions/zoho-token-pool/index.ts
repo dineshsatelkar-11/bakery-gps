@@ -11,10 +11,16 @@ const MAX_TOKENS = 10;
 const BUFFER_MS = 5 * 60 * 1000;
 const TOKEN_LIFE_MS = 55 * 60 * 1000;
 
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...cors },
   });
 }
 
@@ -52,7 +58,7 @@ async function refreshOnce(
 }
 
 Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return json(200, { ok: true });
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
   const url = Deno.env.get("SUPABASE_URL") || "";
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
