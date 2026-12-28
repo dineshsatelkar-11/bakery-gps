@@ -3238,6 +3238,7 @@
             '</div>'+
             '<div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">'+
               proofBtn+
+              (!g.zoho_payment_id ? '<button type="button" class="btn-sm" style="background:#1565c0;color:#fff;border:none;font-weight:800" onclick="event.stopPropagation();payDeskResendZohoPayment([' + g.rows.map(function(r){ return r.id; }).join(',') + '], \'' + String(g.payment_ref||'').replace(/'/g,'') + '\', \'' + String(g.payment_txn_id||'').replace(/'/g,'') + '\')">Send to Zoho</button>' : '')+
               (undoId ? '<button type="button" class="btn-sm" style="background:#fde8e8;color:#c8382a;border:1px solid #f0b0b0" onclick="event.stopPropagation();payDeskUndoPaid(\''+undoId+'\')">↩ Undo</button>' : '')+
             '</div>'+
           '</div>'+
@@ -4821,6 +4822,51 @@
       }
       return payDeskRecordZohoPaymentBatch([o], mode, ref, txnId);
     }
+
+    /** Resend a PayU payment that is paid in the app but missing in Zoho. */
+    function payDeskResendZohoPayment(orderIds, ref, txnId) {
+      orderIds = (Array.isArray(orderIds) ? orderIds : String(orderIds || '').split(','))
+        .map(function(id){ return String(id).trim(); }).filter(Boolean);
+      if (!orderIds.length) { alert('No order ids'); return; }
+      if (!confirm('Send this payment to Zoho for ' + orderIds.length + ' invoice(s)?')) return;
+      var url = CONFIG.SUPABASE_URL + '/rest/v1/customer_orders?id=in.(' + orderIds.join(',') + ')&select=*';
+      fetch(url, { headers: { apikey: CONFIG.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + CONFIG.SUPABASE_ANON_KEY } })
+        .then(function(r){ return r.json(); })
+        .then(function(rows){
+          rows = (Array.isArray(rows) ? rows : []).filter(function(o){
+            return o && o.zoho_invoice_id && !String(o.zoho_payment_id || '').trim();
+          });
+          if (!rows.length) throw new Error('No paid invoices missing a Zoho payment');
+          var useRef = ref || rows[0].payment_ref || '';
+          var useTxn = txnId || rows[0].payment_txn_id || '';
+          return payDeskRecordZohoPaymentBatch(rows, 'PayU', useRef, useTxn).then(function(res){
+            var zpid = res && res.zoho_payment_id;
+            if (!zpid) throw new Error('Zoho did not return a payment id');
+            return Promise.all(rows.map(function(o){
+              return apiPost({
+                action: 'markInvoicePayment',
+                id: o.id,
+                payment_status: 'paid',
+                zoho_payment_id: zpid,
+                payment_ref: o.payment_ref || useRef,
+                payment_txn_id: o.payment_txn_id || useTxn,
+                payment_mode: o.payment_mode || 'PayU',
+                paid_amount: o.paid_amount || o.invoice_total,
+                paid_at: o.paid_at || undefined,
+                invoice_total: o.invoice_total
+              });
+            })).then(function(){ return zpid; });
+          });
+        })
+        .then(function(zpid){
+          alert('Zoho payment created: ' + zpid);
+          try { if (typeof payZohoTrackLoad === 'function') payZohoTrackLoad(); } catch (e) {}
+          try { if (typeof loadPayments === 'function') loadPayments(); } catch (e2) {}
+        })
+        .catch(function(e){ alert('Send failed: ' + (e && e.message || e)); });
+    }
+    window.payDeskResendZohoPayment = payDeskResendZohoPayment;
+
 
     /** First available payment screenshot from related claim rows */
     function payDeskFindProof(relatedRows) {
@@ -6959,6 +7005,7 @@ function payDeskLoadBlockSettings() {
         }
         Promise.resolve(fetcher(body)).then(function(res) {
           var rows = Array.isArray(res) ? res : (res && Array.isArray(res.rows) ? res.rows : []);
+          window._ztRows = rows;
           _ztTotal = (res && res.total != null) ? Number(res.total) : rows.length;
           var pages = Math.max(1, Math.ceil(_ztTotal / _ztPageSize));
           if (_ztPage > pages) { _ztPage = pages; return payZohoTrackLoad(_ztPage); }
@@ -7074,6 +7121,9 @@ function payDeskLoadBlockSettings() {
                 '<td style="padding:9px 12px;max-width:260px"><div style="color:#5a4a3a">' + esc(r.message || '') + '</div>' + err + '</td>' +
                 '<td style="padding:9px 12px;white-space:nowrap">' +
                   '<button type="button" class="btn-sm btn-grey" style="padding:6px 10px;font-size:11px;margin-right:4px" onclick="var d=document.getElementById(\'' + detailId + '\'); if(d){ d.style.display = d.style.display===\'none\' ? \'table-row\' : \'none\'; }">View</button>' +
+                  ((String(r.category||'') === 'payment_create' && String(r.status||'') === 'failed')
+                    ? '<button type="button" class="btn-sm" style="padding:6px 8px;font-size:11px;background:#1565c0;color:#fff;border:none;font-weight:800;margin-right:4px" onclick="payZohoTrackResendPayment(' + (r.id || 0) + ')">Send payment</button>'
+                    : '') +
                   '<button type="button" class="btn-sm" style="padding:6px 8px;font-size:11px;background:#fde8e8;color:#c8382a;border:1px solid #f0b0b0;font-weight:700" onclick="payZohoTrackDelete(' + (r.id || 0) + ')">Delete</button>' +
                 '</td>' +
               '</tr>' + detail;
@@ -7123,6 +7173,19 @@ function payDeskLoadBlockSettings() {
           payZohoTrackLoad(1);
         }).catch(function(e){ _payZtMsg('Delete failed: ' + (e && e.message || e), false); });
       }
+
+      function payZohoTrackResendPayment(trackId) {
+        var row = (window._ztRows || []).find(function(r){ return String(r.id) === String(trackId); });
+        if (!row) { alert('Row not on this page. Refresh and try again.'); return; }
+        var ids = [];
+        var req = row.request_summary || {};
+        if (typeof req === 'string') { try { req = JSON.parse(req); } catch (e) { req = {}; } }
+        if (Array.isArray(req.order_ids) && req.order_ids.length) ids = req.order_ids;
+        else if (row.order_id) ids = [row.order_id];
+        payDeskResendZohoPayment(ids, row.reference_number || req.mihpayid || '', req.txnid || '');
+      }
+      window.payZohoTrackResendPayment = payZohoTrackResendPayment;
+
       window.payZohoTrackDelete = payZohoTrackDelete;
       window.payZohoTrackDeleteFiltered = payZohoTrackDeleteFiltered;
 
