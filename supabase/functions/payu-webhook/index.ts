@@ -182,6 +182,7 @@ async function loadZohoCreds(
     "zoho_refresh_token",
     "zoho_org_id",
     "zoho_dc",
+    "zoho_refresh_token_2",
   ];
   const { data, error } = await supabase
     .from("settings")
@@ -204,20 +205,19 @@ async function loadZohoCreds(
     client_id: map.zoho_client_id,
     client_secret: map.zoho_client_secret,
     refresh_token: map.zoho_refresh_token,
+    refresh_token_2: map.zoho_refresh_token_2 || "",
     org_id: map.zoho_org_id,
     dc: map.zoho_dc || "in",
   };
 }
 
-async function refreshAccessToken(creds: {
-  client_id: string;
-  client_secret: string;
-  refresh_token: string;
-  dc: string;
-}): Promise<string | null> {
+async function refreshOnce(
+  creds: { client_id: string; client_secret: string; dc: string },
+  refreshToken: string,
+): Promise<string | null> {
   const url = accountsBase(creds.dc) + "/oauth/v2/token";
   const body = new URLSearchParams({
-    refresh_token: creds.refresh_token,
+    refresh_token: refreshToken,
     client_id: creds.client_id,
     client_secret: creds.client_secret,
     grant_type: "refresh_token",
@@ -233,6 +233,24 @@ async function refreshAccessToken(creds: {
     return null;
   }
   return String(json.access_token);
+}
+
+async function refreshAccessToken(creds: {
+  client_id: string;
+  client_secret: string;
+  refresh_token: string;
+  refresh_token_2?: string;
+  dc: string;
+}): Promise<string | null> {
+  const tokens = [creds.refresh_token, creds.refresh_token_2 || ""]
+    .map((t) => String(t || "").trim())
+    .filter((t, i, a) => t && a.indexOf(t) === i);
+  for (const token of tokens) {
+    let access = await refreshOnce(creds, token);
+    if (!access) access = await refreshOnce(creds, token);
+    if (access) return access;
+  }
+  return null;
 }
 
 type OrderRow = {

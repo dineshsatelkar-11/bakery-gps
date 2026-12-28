@@ -759,7 +759,7 @@
       try { loadProductMaster(); } catch (eP) {}
 
       var _zohoEnabled = false;
-      var _zohoCreds = { client_id:'', client_secret:'', refresh_token:'', org_id:'', dc:'in' };
+      var _zohoCreds = { client_id:'', client_secret:'', refresh_token:'', refresh_token_2:'', org_id:'', dc:'in' };
       var _zohoAccessToken = null;
       var _zohoTokenExpires = 0;
 
@@ -768,7 +768,7 @@
       }).catch(function(){});
 
       function loadZohoCreds() {
-        var keys = ['zoho_client_id','zoho_client_secret','zoho_refresh_token','zoho_org_id','zoho_dc'];
+        var keys = ['zoho_client_id','zoho_client_secret','zoho_refresh_token','zoho_org_id','zoho_dc','zoho_refresh_token_2'];
         return Promise.all(keys.map(function(k){ return api({action:'getSetting', key:k}); }))
           .then(function(res) {
             _zohoCreds.client_id     = res[0] ? res[0].value : '';
@@ -776,15 +776,11 @@
             _zohoCreds.refresh_token = res[2] ? res[2].value : '';
             _zohoCreds.org_id        = res[3] ? res[3].value : '';
             _zohoCreds.dc            = res[4] ? (res[4].value || 'in') : 'in';
+            _zohoCreds.refresh_token_2 = res[5] ? (res[5].value || '') : '';
           });
       }
-      function zohoGetAccessToken() {
-        if (_zohoAccessToken && Date.now() < _zohoTokenExpires - 300000) {
-          return Promise.resolve(_zohoAccessToken);
-        }
-        if (!_zohoCreds.client_id || !_zohoCreds.client_secret || !_zohoCreds.refresh_token) {
-          return Promise.reject(new Error('Zoho credentials not configured. Set them in Admin → Zoho.'));
-        }
+      var _zohoTokenInflight = null;
+      function _zohoRefreshOnce(refreshToken) {
         return fetch(CONFIG.SUPABASE_URL + '/functions/v1/zoho-token', {
           method: 'POST',
           headers: {
@@ -794,15 +790,42 @@
           body: JSON.stringify({
             client_id: _zohoCreds.client_id,
             client_secret: _zohoCreds.client_secret,
-            refresh_token: _zohoCreds.refresh_token,
+            refresh_token: refreshToken,
             dc: _zohoCreds.dc
           })
         }).then(function(r){ return r.json(); }).then(function(data){
-          if (!data.access_token) throw new Error(data.error || data.message || 'No access token');
-          _zohoAccessToken = data.access_token;
-          _zohoTokenExpires = Date.now() + 3600000;
-          return _zohoAccessToken;
+          if (!data || !data.access_token) throw new Error((data && (data.error || data.message)) || 'Zoho token refresh failed');
+          return data.access_token;
         });
+      }
+      function zohoGetAccessToken() {
+        if (_zohoAccessToken && Date.now() < _zohoTokenExpires - 300000) {
+          return Promise.resolve(_zohoAccessToken);
+        }
+        if (_zohoTokenInflight) return _zohoTokenInflight;
+        var tokens = [];
+        if (_zohoCreds.refresh_token) tokens.push(String(_zohoCreds.refresh_token).trim());
+        if (_zohoCreds.refresh_token_2 && String(_zohoCreds.refresh_token_2).trim() && String(_zohoCreds.refresh_token_2).trim() !== tokens[0]) {
+          tokens.push(String(_zohoCreds.refresh_token_2).trim());
+        }
+        if (!_zohoCreds.client_id || !_zohoCreds.client_secret || !tokens.length) {
+          return Promise.reject(new Error('Zoho credentials not configured. Set them in Admin → Zoho.'));
+        }
+        _zohoAccessToken = null;
+        _zohoTokenExpires = 0;
+        function tryToken(i, attempt) {
+          if (i >= tokens.length) return Promise.reject(new Error('Zoho token refresh failed on all tokens — request not sent'));
+          return _zohoRefreshOnce(tokens[i]).catch(function(){
+            if (attempt === 0) return tryToken(i, 1);
+            return tryToken(i + 1, 0);
+          });
+        }
+        _zohoTokenInflight = tryToken(0, 0).then(function(tok){
+          _zohoAccessToken = tok;
+          _zohoTokenExpires = Date.now() + 3600000;
+          return tok;
+        }).finally(function(){ _zohoTokenInflight = null; });
+        return _zohoTokenInflight;
       }
       /** Fire-and-forget row into zoho_tracking (Us → Zoho). Never throws. */
       function logZohoTrack(payload) {

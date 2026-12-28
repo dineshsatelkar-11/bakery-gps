@@ -15284,7 +15284,7 @@ function openAttDayDetail(driverName, date){
       showTab(first);
     })();
     /* ── ZOHO CREDENTIALS ─────────────────────────────────────────── */
-var _zohoCreds = { client_id:'', client_secret:'', refresh_token:'', org_id:'', dc:'in' };
+var _zohoCreds = { client_id:'', client_secret:'', refresh_token:'', refresh_token_2:'', org_id:'', dc:'in' };
 var _zohoAccessToken = null;
 var _zohoTokenExpires = 0;
 
@@ -15295,7 +15295,7 @@ function loadZohoCreds(force) {
       && (Date.now() - _zohoCredsLoadedAt) < 600000) {
     return Promise.resolve();
   }
-  var keys = ['zoho_client_id','zoho_client_secret','zoho_refresh_token','zoho_org_id','zoho_dc'];
+  var keys = ['zoho_client_id','zoho_client_secret','zoho_refresh_token','zoho_org_id','zoho_dc','zoho_refresh_token_2'];
   return Promise.all(keys.map(function(k){ return api({action:'getSetting', key:k}); }))
     .then(function(res) {
       _zohoCreds.client_id     = res[0] ? res[0].value : '';
@@ -15303,37 +15303,64 @@ function loadZohoCreds(force) {
       _zohoCreds.refresh_token = res[2] ? res[2].value : '';
       _zohoCreds.org_id        = res[3] ? res[3].value : '';
       _zohoCreds.dc            = res[4] ? (res[4].value || 'in') : 'in';
+      _zohoCreds.refresh_token_2 = res[5] ? (res[5].value || '') : '';
       _zohoCredsLoadedAt = Date.now();
     });
 }
 
-function zohoGetAccessToken() {
-  if (_zohoAccessToken && Date.now() < _zohoTokenExpires - 300000) {
-    return Promise.resolve(_zohoAccessToken);
-  }
-  if (!_zohoCreds.client_id || !_zohoCreds.client_secret || !_zohoCreds.refresh_token) {
-    return Promise.reject('Zoho credentials not configured.');
-  }
+var _zohoTokenInflight = null;
+function _zohoRefreshOnce(refreshToken) {
   return fetch(CONFIG.SUPABASE_URL + '/functions/v1/zoho-token', {
     method: 'POST',
     headers: {
       'Content-Type':  'application/json',
-      'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY  // ← this is required
+      'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
     },
     body: JSON.stringify({
       client_id:     _zohoCreds.client_id,
       client_secret: _zohoCreds.client_secret,
-      refresh_token: _zohoCreds.refresh_token,
+      refresh_token: refreshToken,
       dc:            _zohoCreds.dc
     })
-  })
-  .then(function(r) { return r.json(); })
-  .then(function(data) {
-    if (!data.access_token) throw data.error || 'No access token returned';
-    _zohoAccessToken  = data.access_token;
-    _zohoTokenExpires = Date.now() + 3600000;
-    return _zohoAccessToken;
+  }).then(function(r) { return r.json(); }).then(function(data) {
+    if (!data || !data.access_token) {
+      throw new Error((data && (data.error || data.message)) || 'Zoho token refresh failed');
+    }
+    return data.access_token;
   });
+}
+function zohoGetAccessToken() {
+  if (_zohoAccessToken && Date.now() < _zohoTokenExpires - 300000) {
+    return Promise.resolve(_zohoAccessToken);
+  }
+  if (_zohoTokenInflight) return _zohoTokenInflight;
+  var tokens = [];
+  if (_zohoCreds.refresh_token) tokens.push(String(_zohoCreds.refresh_token).trim());
+  if (_zohoCreds.refresh_token_2 && String(_zohoCreds.refresh_token_2).trim() && String(_zohoCreds.refresh_token_2).trim() !== tokens[0]) {
+    tokens.push(String(_zohoCreds.refresh_token_2).trim());
+  }
+  if (!_zohoCreds.client_id || !_zohoCreds.client_secret || !tokens.length) {
+    return Promise.reject('Zoho credentials not configured.');
+  }
+  // Drop any stale token. Do not call Zoho until a fresh one is returned.
+  _zohoAccessToken = null;
+  _zohoTokenExpires = 0;
+  function tryToken(i, attempt) {
+    if (i >= tokens.length) {
+      return Promise.reject('Zoho token refresh failed on all tokens — request not sent');
+    }
+    return _zohoRefreshOnce(tokens[i]).catch(function(err) {
+      console.warn('[zoho] refresh failed token#' + (i + 1) + ' attempt ' + (attempt + 1), err && err.message || err);
+      if (attempt === 0) return tryToken(i, 1);
+      return tryToken(i + 1, 0);
+    });
+  }
+  _zohoTokenInflight = tryToken(0, 0).then(function(tok) {
+    _zohoAccessToken  = tok;
+    _zohoTokenExpires = Date.now() + 3600000;
+    return tok;
+  }).finally(function() { _zohoTokenInflight = null; });
+  return _zohoTokenInflight;
 }
 
 /* Build Zoho line items with rate + optional shipping (matches printed challan/invoice) */
@@ -16607,6 +16634,7 @@ function openZohoSettingsModal() {
     document.getElementById('zs-client-id').value     = _zohoCreds.client_id;
     document.getElementById('zs-client-secret').value = _zohoCreds.client_secret;
     document.getElementById('zs-refresh-token').value = _zohoCreds.refresh_token;
+    var rt2 = document.getElementById('zs-refresh-token-2'); if (rt2) rt2.value = _zohoCreds.refresh_token_2 || '';
     document.getElementById('zs-msg').style.display   = 'none';
     document.getElementById('zohoSettingsModal').style.display = 'flex';
   });
@@ -16619,6 +16647,8 @@ function saveZohoSettings() {
   var clientId     = document.getElementById('zs-client-id').value.trim();
   var clientSecret = document.getElementById('zs-client-secret').value.trim();
   var refreshToken = document.getElementById('zs-refresh-token').value.trim();
+  var refreshToken2 = (document.getElementById('zs-refresh-token-2') || {}).value || '';
+  refreshToken2 = String(refreshToken2).trim();
   var orgId        = document.getElementById('zs-org-id').value.trim();
   var dc           = document.getElementById('zs-dc').value;
   if (!clientId || !clientSecret || !refreshToken || !orgId) {
@@ -16629,10 +16659,11 @@ function saveZohoSettings() {
     apiPost({action:'setSetting', key:'zoho_client_id',     value: clientId}),
     apiPost({action:'setSetting', key:'zoho_client_secret', value: clientSecret}),
     apiPost({action:'setSetting', key:'zoho_refresh_token', value: refreshToken}),
+    apiPost({action:'setSetting', key:'zoho_refresh_token_2', value: refreshToken2}),
     apiPost({action:'setSetting', key:'zoho_org_id',        value: orgId}),
     apiPost({action:'setSetting', key:'zoho_dc',            value: dc})
   ]).then(function() {
-    _zohoCreds = {client_id:clientId, client_secret:clientSecret, refresh_token:refreshToken, org_id:orgId, dc:dc};
+    _zohoCreds = {client_id:clientId, client_secret:clientSecret, refresh_token:refreshToken, refresh_token_2:refreshToken2, org_id:orgId, dc:dc};
     _zohoAccessToken = null;
     msg.textContent = '✅ Saved! Test the connection to verify.'; msg.className = 'msg ok';
   });
@@ -16820,6 +16851,9 @@ function testZohoConnection() {
 
         <div class="lbl">Refresh Token</div>
         <input type="text" id="zs-refresh-token" placeholder="1000.XXXXXXXX.XXXXXXXX" autocomplete="off">
+
+        <div class="lbl">Backup Refresh Token (used if the first fails)</div>
+        <input type="text" id="zs-refresh-token-2" placeholder="optional second token" autocomplete="off">
 
         <div style="background:#fff8e1;border:1.5px solid #ffe082;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:11px;font-family:monospace;color:#7a4800;line-height:1.7">
             <b>How to get these:</b><br>
