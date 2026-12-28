@@ -211,6 +211,28 @@ async function loadZohoCreds(
   };
 }
 
+
+async function getPooledAccessToken(): Promise<string | null> {
+  const base = Deno.env.get("SUPABASE_URL") || "";
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  if (!base || !key) return null;
+  try {
+    const res = await fetch(base + "/functions/v1/zoho-token-pool", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + key,
+      },
+      body: JSON.stringify({ action: "get" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.access_token) return null;
+    return String(data.access_token);
+  } catch (_) {
+    return null;
+  }
+}
+
 async function refreshOnce(
   creds: { client_id: string; client_secret: string; dc: string },
   refreshToken: string,
@@ -1096,7 +1118,7 @@ Deno.serve(async (req) => {
       if (!creds) {
         zohoError = "Zoho credentials missing in settings";
       } else {
-        const token = await refreshAccessToken(creds);
+        const token = await getPooledAccessToken() || await refreshAccessToken(creds);
         if (!token) {
           zohoError = "Zoho token refresh failed";
         } else {

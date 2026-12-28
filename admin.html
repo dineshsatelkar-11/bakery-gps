@@ -15309,57 +15309,28 @@ function loadZohoCreds(force) {
 }
 
 var _zohoTokenInflight = null;
-function _zohoRefreshOnce(refreshToken) {
-  return fetch(CONFIG.SUPABASE_URL + '/functions/v1/zoho-token', {
-    method: 'POST',
-    headers: {
-      'Content-Type':  'application/json',
-      'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
-    },
-    body: JSON.stringify({
-      client_id:     _zohoCreds.client_id,
-      client_secret: _zohoCreds.client_secret,
-      refresh_token: refreshToken,
-      dc:            _zohoCreds.dc
-    })
-  }).then(function(r) { return r.json(); }).then(function(data) {
-    if (!data || !data.access_token) {
-      throw new Error((data && (data.error || data.message)) || 'Zoho token refresh failed');
-    }
-    return data.access_token;
-  });
-}
 function zohoGetAccessToken() {
   if (_zohoAccessToken && Date.now() < _zohoTokenExpires - 300000) {
     return Promise.resolve(_zohoAccessToken);
   }
   if (_zohoTokenInflight) return _zohoTokenInflight;
-  var tokens = [];
-  if (_zohoCreds.refresh_token) tokens.push(String(_zohoCreds.refresh_token).trim());
-  if (_zohoCreds.refresh_token_2 && String(_zohoCreds.refresh_token_2).trim() && String(_zohoCreds.refresh_token_2).trim() !== tokens[0]) {
-    tokens.push(String(_zohoCreds.refresh_token_2).trim());
-  }
-  if (!_zohoCreds.client_id || !_zohoCreds.client_secret || !tokens.length) {
-    return Promise.reject('Zoho credentials not configured.');
-  }
-  // Drop any stale token. Do not call Zoho until a fresh one is returned.
   _zohoAccessToken = null;
   _zohoTokenExpires = 0;
-  function tryToken(i, attempt) {
-    if (i >= tokens.length) {
-      return Promise.reject('Zoho token refresh failed on all tokens — request not sent');
+  _zohoTokenInflight = fetch(CONFIG.SUPABASE_URL + '/functions/v1/zoho-token-pool', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
+    },
+    body: JSON.stringify({ action: 'get' })
+  }).then(function(r){ return r.json(); }).then(function(data){
+    if (!data || !data.access_token) {
+      throw new Error((data && data.error) || 'Zoho token refresh failed — request not sent');
     }
-    return _zohoRefreshOnce(tokens[i]).catch(function(err) {
-      console.warn('[zoho] refresh failed token#' + (i + 1) + ' attempt ' + (attempt + 1), err && err.message || err);
-      if (attempt === 0) return tryToken(i, 1);
-      return tryToken(i + 1, 0);
-    });
-  }
-  _zohoTokenInflight = tryToken(0, 0).then(function(tok) {
-    _zohoAccessToken  = tok;
+    _zohoAccessToken = data.access_token;
     _zohoTokenExpires = Date.now() + 3600000;
-    return tok;
-  }).finally(function() { _zohoTokenInflight = null; });
+    return data.access_token;
+  }).finally(function(){ _zohoTokenInflight = null; });
   return _zohoTokenInflight;
 }
 
