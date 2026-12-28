@@ -16396,23 +16396,33 @@ async function zohoCreateInvoiceReal(order) {
         }
         try { delete finalPayload.contact_persons_associated; } catch (eAss) {}
         console.log('[zoho] create payload contact_persons=', finalPayload.contact_persons || null);
-        return fetch(CONFIG.SUPABASE_URL + '/functions/v1/zoho-token', {
-          method: 'POST',
-          headers: {
-            'Content-Type':  'application/json',
-            'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
-          },
-          body: JSON.stringify({
-            action:          action,
-            access_token:    token,
-            org_id:          _zohoCreds.org_id,
-            dc:              _zohoCreds.dc || 'in',
-            invoice_payload: finalPayload
-          })
+        function postCreate(tok) {
+          return fetch(CONFIG.SUPABASE_URL + '/functions/v1/zoho-token', {
+            method: 'POST',
+            headers: {
+              'Content-Type':  'application/json',
+              'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
+            },
+            body: JSON.stringify({
+              action:          action,
+              access_token:    tok,
+              org_id:          _zohoCreds.org_id,
+              dc:              _zohoCreds.dc || 'in',
+              invoice_payload: finalPayload
+            })
+          }).then(function(r){ return r.json(); });
+        }
+        return postCreate(token).then(function(data){
+          var msg = String((data && (data.message || data.error)) || '');
+          if (data && data.code !== 0 && /not authorized|access denied|code.?57/i.test(msg + ' ' + data.code)) {
+            _zohoAccessToken = null;
+            _zohoTokenExpiresAt = 0;
+            return zohoGetAccessToken().then(postCreate);
+          }
+          return data;
         });
       });
     })
-    .then(function(r) { return r.json(); })
     .then(function(data) {
       console.log('🔍 RAW ZOHO RESPONSE:', JSON.stringify(data));
       console.log('🔍 doc keys:', Object.keys(data));
