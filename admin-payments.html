@@ -787,16 +787,44 @@
         if (_zohoTokenInflight) return _zohoTokenInflight;
         _zohoAccessToken = null;
         _zohoTokenExpires = 0;
-        _zohoTokenInflight = fetch(CONFIG.SUPABASE_URL + '/functions/v1/zoho-token-pool', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
-          },
-          body: JSON.stringify({ action: 'get' })
-        }).then(function(r){ return r.json(); }).then(function(data){
+        function _poolOrLegacy() {
+          return fetch(CONFIG.SUPABASE_URL + '/functions/v1/zoho-token-pool', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
+            },
+            body: JSON.stringify({ action: 'get' })
+          }).then(function(r){
+            if (!r.ok) throw new Error('pool ' + r.status);
+            return r.json();
+          }).then(function(data){
+            if (data && data.access_token) return data;
+            throw new Error((data && data.error) || 'pool empty');
+          }).catch(function(){
+            // Pool not deployed yet — fall back to zoho-token with the saved refresh token.
+            var rt = _zohoCreds && _zohoCreds.refresh_token;
+            if (!_zohoCreds || !_zohoCreds.client_id || !rt) {
+              throw new Error('Zoho token pool not deployed and no refresh token saved');
+            }
+            return fetch(CONFIG.SUPABASE_URL + '/functions/v1/zoho-token', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY
+              },
+              body: JSON.stringify({
+                client_id: _zohoCreds.client_id,
+                client_secret: _zohoCreds.client_secret,
+                refresh_token: rt,
+                dc: _zohoCreds.dc || 'in'
+              })
+            }).then(function(r){ return r.json(); });
+          });
+        }
+        _zohoTokenInflight = _poolOrLegacy().then(function(data){
           if (!data || !data.access_token) {
-            throw new Error((data && data.error) || 'Zoho token refresh failed — request not sent');
+            throw new Error((data && (data.error || data.message)) || 'Zoho token refresh failed — request not sent');
           }
           _zohoAccessToken = data.access_token;
           _zohoTokenExpires = Date.now() + 3600000;

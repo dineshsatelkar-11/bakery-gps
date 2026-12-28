@@ -59,7 +59,7 @@ const CONFIG = {
     }
   },
 
-  VERSION: '3.25',
+  VERSION: '3.26',
 
   // Zoho Books — deposit-to account for customer payments created from admin Mark Paid
   // Chart of Accounts → [ 1 ] It's BAKED Craft & Artisanal Bakery
